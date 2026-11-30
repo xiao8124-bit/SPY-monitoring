@@ -24,9 +24,23 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
   结构   价格"确认"穿过 Flip 区（持续 60 秒）/ 确认突破 Call Wall、Put Wall（持续 45 秒）；
          Flip 迁移、墙位同向移动只作为辅助证据。墙位按行权价的 OI gamma 取近端峰值；离现价不足 0.1% 的大持仓行权价
          视为"磁吸位"、不当作墙（价格钉在它上面时不会反复报突破），价格从远处走近某堵墙时才锁定它
-  动量   快速异动（20 分钟内幅度，阈值随当日波动自适应）/ 破位后继续延伸（每 0.2%）/ 价格里程碑
+  动量   快速异动（默认：5 分钟内单向走出 $2，同方向走得更远会继续提醒；FASTMOVE_MINUTES=10、FASTMOVE_SIGMA_MULT=2.5 可改回
+         旧规则"10 分钟 / 2.5 倍近期波动"）/ 破位后继续延伸（每 0.2%）/ 价格里程碑
   资金流 近 10 分钟净权利金（call 净 − put 净）异常偏离（z 分数）、同向大单合计、单笔巨额单；
          大单在面板里按"买Call／卖Put／买Put／卖Call"拆开显示（含全天累计）
+
+预警层（"第三批"，每一层都有自己的 Variables 开关，设成 0 就回到旧行为；都不增加盘中的接口调用）：
+  L0 盘前简报  BRIEF       盘前 09:20 ET 一条静音消息：今天活跃度（前 5 个交易日平均振幅；10:00 再用开盘 30 分钟的振幅复核，只升不降，不另发消息）、
+                           今天盘中的定时事件、五点位梯子、各类提醒的用法。脚本开盘后才启动时，到 BRIEF_UNTIL（10:00）之前补发。
+                           盘前（09:15～09:30）那个周期只取价格 / 点位 / 日历 / 前几日振幅，不评估信号；开盘后同一次运行接着监控（覆盖不中断）。
+  L1 定时倒计时 COUNTDOWN  UW 经济日历里的高影响事件（FOMC / 美联储主席 Warsh 的讲话，关键词见 COUNTDOWN_KEYWORDS）前 10 分钟响铃一次，
+                           只提醒时间，不预测方向。日历接口取不到时简报里会写明，开盘后每 10 分钟重试，不影响其它功能。
+  L2 预备（静音）PRECURSOR 活跃度为"高"（或当天已出现过快速异动）时，3 分钟内已走 ≥ $1.2、还没到快速异动线，发一条"👀 预备：去看一眼"
+                           （不是入场信号；回放里领先快速异动的时间中位数约 1 分钟）。10:00～15:35，每天最多 3 次，间隔 ≥ 20 分钟。
+  L3 快速异动  FASTMOVE    响铃；新的一波如果接着某条预备（同方向、20 分钟内）来，消息里标"承接 hh:mm 的预备（领先 x.x 分钟）"。
+  影子记录     SHADOW      只记录、不提醒：现价靠近 Flip / 墙位、0DTE 巨额单、资金流异动。收盘摘要的"预备与影子记录"一节统计它们之后
+                           20 分钟内有没有出现新一波快速异动，并和"同一天随机时点"的命中率对比；同时存进跨日累计（uw_state.json 的 shadow_cum）。
+                           累计满 30 次、命中明显多于随机、并持续 4–6 周之后，才考虑把某一项升级成真正的提醒。
 
 防噪音：Flip 用"区间 + 随波动自适应的缓冲 + 持续确认"，来回震荡时自动降级；共振有冷却时间；
 同一波行情只在升级或明显延续时才再次提醒；"新信号"和"延续/升级提醒"各有每日带提示音上限（超出自动转静音）。
@@ -213,7 +227,7 @@ class Cfg:
         # ---- 2026-11 提醒改版（v2）：每一项都有开关，在 Variables 里设为 0 就回到旧行为 ----
         self.fmt_v2 = b("FMT_V2", True)                       # 新版面：五点位梯子 + 结构/资金/动量三块 + 等宽对齐（Telegram HTML）
         self.invalid_v2 = b("INVALID_V2", True)               # 新判定："转弱 → 失效"两级，取代"自极值回撤 0.25%"
-        self.fastmove = b("FASTMOVE", True)                   # 快速异动提醒（10 分钟内涨跌 ≥ 门槛）
+        self.fastmove = b("FASTMOVE", True)                   # 快速异动提醒（默认 5 分钟内涨跌 ≥ $2；见下面几项）
         self.loud_tiers = b("LOUD_TIERS", True)               # 按重要性分级响铃 + 同位置合并，取代"前 6 条响铃"
         self.whale_0dte_only = b("WHALE_0DTE_ONLY", True)     # 巨额单 / 大单偏向只看 0DTE（远期合约不推）
         self.flow_v2 = b("FLOW_V2", True)                     # 资金块：0DTE 全量买卖权利金（flow-per-expiry）+ 0DTE 大单；读不到时退回过渡口径
@@ -222,9 +236,11 @@ class Cfg:
         self.invalid_hold_min = f("INVALID_HOLD_MIN", 10)     # 收复突破位持续这么久（分钟）→ 失效
         self.swing_min_pct = f("SWING_MIN_PCT", 0.10)         # 反向摆动至少这么大（%）才算"一次反弹/回落"
         self.swing_confirm_s = f("SWING_CONFIRM_SECONDS", 60) # 越过最近一次反弹高点/回落低点后站稳多久 → 失效
-        self.fm_window_min = f("FASTMOVE_MINUTES", 10)
+        # 2026-11-22 起默认改为"5 分钟内走 $2"（固定线，不再随波动放大）：64 天回放里，这条线比"10 分钟 / 2.5 倍波动"更早触发，
+        # 也是下面"预备"提醒对照的那条线。想回到旧规则：FASTMOVE_MINUTES=10、FASTMOVE_SIGMA_MULT=2.5
+        self.fm_window_min = f("FASTMOVE_MINUTES", 5)
         self.fm_floor = f("FASTMOVE_MIN_USD", 2.0)            # 快速异动的最小幅度（美元）
-        self.fm_mult = f("FASTMOVE_SIGMA_MULT", 2.5)          # 且需超过近期波动的这么多倍（随行情自适应）
+        self.fm_mult = f("FASTMOVE_SIGMA_MULT", 0)            # 且需超过近期波动的这么多倍（0 = 不随波动放大，固定用最小幅度）
         self.fm_cap = int(f("FASTMOVE_CAP", 30))              # 快速异动每日带提示音上限（只是防刷屏的保险）
         self.type_cap = int(f("LOUD_TYPE_CAP", 10))           # 其它每类提醒的每日带提示音上限（同上）
         self.merge_min = f("SAME_LEVEL_MERGE_MIN", 30)        # 同一位置这么多分钟内再次突破 → 静音，只标"第 N 次"
@@ -234,6 +250,30 @@ class Cfg:
         self.print_burst0 = f("PRINT_BURST_0DTE", 1500000)    # 0DTE 大单"同向合计"门槛（美元）
         self.print_count0 = int(f("PRINT_COUNT_0DTE", 2))     # …且至少这么多笔
         self.x0_every = f("X0_EVERY_SECONDS", 60)
+
+        # ---- 2026-11-22 第三批（预警层）：每一层各有独立开关，在 Variables 里设为 0 就关掉那一层（其余不受影响）----
+        self.brief = b("BRIEF", True)                         # L0 盘前简报：每天 1 条静音消息（活跃度 + 当天定时事件 + 五点位）
+        self.countdown = b("COUNTDOWN", True)                 # L1 定时倒计时：议息等高影响事件前 10 分钟响铃一次
+        self.precursor = b("PRECURSOR", True)                 # L2 预备（静音）+ L3"承接"标注
+        self.shadow = b("SHADOW", True)                       # 影子记录：只记录、不提醒；收盘摘要里统计"之后有没有出现快速异动"
+        self.brief_from = s("BRIEF_FROM", "09:15")            # 盘前简报：这个时间之后才做盘前这一步（之前的触发照旧直接结束）
+        self.brief_at = s("BRIEF_AT", "09:20")                # …到这个时间发出
+        self.brief_until = s("BRIEF_UNTIL", "10:00")          # 错过盘前时段（例如脚本开盘后才启动）时，最晚补发到这个时间；之后不补
+        self.act_high_pct = f("ACT_HIGH_PCT", 1.1)            # 活跃度"高"：前 5 个交易日平均振幅 ≥ 前收盘价的这么多（%）
+        self.act_r30_pct = f("ACT_R30_PCT", 0.41)             # …或开盘 30 分钟振幅 ≥ 开盘价的这么多（%，约 $3）；10:00 复核，只升不降
+        self.cd_lead_min = f("COUNTDOWN_LEAD_MIN", 10)        # 倒计时：提前多少分钟
+        # 美联储主席：Warsh 2026-05-22 宣誓接替 Powell；UW 的日历把讲话写成 "FRB … speaks"，主席可能写成 "Fed Chair" / "FRB Chair" / "Federal Reserve Chair"，所以名字和头衔都列上
+        self.cd_keywords = [x.strip().lower() for x in s("COUNTDOWN_KEYWORDS", "FOMC,Warsh,Fed Chair,FRB Chair,Federal Reserve Chair").split(",") if x.strip()]
+        self.pre_frac = f("PRE_FRAC", 0.6)                    # 预备：短时间内已走到"快速异动线"的这个比例（线 $2 → $1.2）
+        self.pre_min_usd = f("PRE_MIN_USD", 1.0)              # …且至少这么多美元
+        self.pre_window_min = f("PRE_WINDOW_MIN", 3)          # …这个"短时间"= 3 分钟
+        self.pre_cooldown_min = f("PRE_COOLDOWN_MIN", 20)     # 两次预备之间至少隔这么久
+        self.pre_cap = int(f("PRE_CAP", 3))                   # 每天最多几次预备
+        self.pre_start = s("PRE_START", "10:00")              # 预备只在这个时间段内开启（回放验证的区间）
+        self.pre_end = s("PRE_END", "15:35")
+        self.pre_hit_min = f("PRE_HIT_MIN", 20)               # 预备 / 影子记录之后多少分钟内出现新一波快速异动，算"命中"
+        self.shadow_prox_usd = f("SHADOW_PROX_USD", 0.5)      # 影子记录：现价离 Flip / 墙位这么近（美元）算"靠近"
+        self.shadow_cooldown_min = f("SHADOW_COOLDOWN_MIN", 15)
 
 
 # ----------------------------------------------------------------------------
@@ -359,6 +399,14 @@ def in_window(now: datetime, cfg: Cfg) -> bool:
     return parse_hhmm(cfg.win_start) <= t.time() < parse_hhmm(cfg.win_end)
 
 
+def in_preopen(now: datetime, cfg: Cfg) -> bool:
+    """盘前简报时段：工作日 BRIEF_FROM（默认 09:15）到开盘之间。"""
+    t = now.astimezone(ET)
+    if t.weekday() >= 5:
+        return False
+    return parse_hhmm(cfg.brief_from) <= t.time() < parse_hhmm(cfg.win_start)
+
+
 def hmd(dt) -> str:
     """带星期和日期的 ET 时间（探测报告用，避免周末看到旧数据时误会）。"""
     if dt is None:
@@ -385,7 +433,7 @@ class HTMLText(str):
 
 
 _TAG_RE = re.compile(r"<[^>]*>")
-LOUD_TIER_KINDS = ("conf", "conf_run", "single", "mega", "fastmove", "invalid")
+LOUD_TIER_KINDS = ("conf", "conf_run", "single", "mega", "fastmove", "invalid", "countdown")
 
 
 def esc(x) -> str:
@@ -1016,6 +1064,13 @@ def new_state(date_str: str) -> dict:
         "prev_price": None,
         "journal": [],      # 每条推送的提醒记录（跨日保留，供回测）：{t, k, d, p, s, x}
         "day_px": [],       # 当天每分钟最后一个价格 [[分钟起点 epoch 秒, 价格], ...]（供收盘复盘）
+        # ---- 第三批（预警层）----
+        "rng": {},          # 【跨日保留】每个交易日的常规时段振幅 {日期: {"r": 振幅美元|None, "c": 收盘价, "src": bars|live|seed}}（算"今日活跃度"）
+        "act": None,        # 当天活跃度：{"lvl": 高|平常|None, "a5", "a5p", "n", "r30", "r30p", "up", "fetched"}
+        "cal": None,        # 当天的定时事件：{"date", "ok", "events": [{t, name, type, fc, prev, per}], "tried", "err", "sent": [倒计时已发的事件时间]}
+        "pre": [],          # 当天的预备：[{t, d, px, thr, mv, res: None | {t, lead}}]
+        "shadow": {"log": [], "last": {}},   # 当天影子记录：log = [{t, f, d, px}]；last = 各靠近位置最近一次记录的时间（冷却用）
+        "shadow_cum": {"days": []},          # 【跨日保留】每天的影子记录统计（最近 60 个交易日）
     }
 
 
@@ -1040,8 +1095,10 @@ def save_state(path: str, st: dict) -> None:
 # ----------------------------------------------------------------------------
 # 提醒复盘（收盘摘要用）：每条提醒按"提醒价"入场的现货收益
 # ----------------------------------------------------------------------------
-KIND_ICON = {"conf": "🔔", "conf_run": "🔁", "single": "⚡", "mega": "🐋", "fastmove": "💨", "invalid": "↩", "weak": "↩"}
-KIND_NAME = {"conf": "共振", "conf_run": "共振延续", "single": "结构", "mega": "巨额单", "fastmove": "快速异动", "invalid": "失效", "weak": "转弱"}
+KIND_ICON = {"conf": "🔔", "conf_run": "🔁", "single": "⚡", "mega": "🐋", "fastmove": "💨", "invalid": "↩", "weak": "↩",
+             "pre": "👀", "countdown": "⏰", "brief": "🌅"}
+KIND_NAME = {"conf": "共振", "conf_run": "共振延续", "single": "结构", "mega": "巨额单", "fastmove": "快速异动", "invalid": "失效", "weak": "转弱",
+             "pre": "预备", "countdown": "倒计时", "brief": "盘前简报"}
 
 
 def alert_scorecard(alerts, day_px, horizons=(15, 30, 60)):
@@ -1117,6 +1174,91 @@ def scorecard_lines(rows, skipped, horizons=(15, 30, 60), max_rows=12) -> list:
 
 
 # ----------------------------------------------------------------------------
+# 第三批（预警层）的数据与小工具：定时事件日历 / 前几日振幅
+# ----------------------------------------------------------------------------
+# 前几个交易日的常规时段振幅（美元）和收盘价，来自 UW 的 1 分钟线（高-低）。只在"盘前取不到 1 分钟线"时当后备用（一两周后自然过期）。
+SEED_RANGES = {
+    "2026-11-09": (14.33, 752.59), "2026-11-10": (7.27, 749.96), "2026-11-11": (7.60, 759.79), "2026-11-12": (9.36, 757.09),
+    "2026-11-13": (14.92, 754.25), "2026-11-16": (11.75, 740.04), "2026-11-17": (12.76, 732.37), "2026-11-18": (8.26, 730.33),
+    "2026-11-19": (24.25, 715.84), "2026-11-20": (31.54, 690.91),
+}
+# 盘前简报里的"历史参考"：2026-08～11 共 59 个交易日（有完整前 5 日数据的那些），用本程序的真实引擎按 15 秒一个周期回放，
+# 快速异动按"5 分钟内走 $2"数，同一波里同方向的连续提醒只算 1 次。样本小、最近一周是极端行情，所以只作参考。
+# （前 5 日平均振幅 ≥1.1% 的 12 天：新一波共 58 次 = 4.83/天，11 天至少 1 次；其中 11/16–11/20 五天共 42 次，其余 7 天共 16 次 = 2.29/天；
+#   其余 47 天：新一波共 33 次 = 0.70/天，11 天至少 1 次 = 23%。）
+HIST_NOTE = ("历史参考（2026-08～11 共 59 个交易日回放，样本小、仅供参考；同一波里同方向的连续提醒只算 1 次）：前 5 日平均振幅 ≥1.1% 的 12 天，"
+             "平均每天 4.8 次快速异动、11 天至少出现 1 次（其中 5 天是 11/16–11/20 那一周的极端行情，其余 7 天平均每天 2.3 次）；"
+             "其余 47 天平均每天 0.7 次，23% 的日子至少出现 1 次。")
+
+
+def parse_calendar(raw, day: date):
+    """UW 经济日历（/api/market/economic-calendar，含本周和下周）→ 指定日期（ET）的事件列表，按时间升序：
+    [{t: UTC ISO, name, type: fomc|fed-speaker|report, fc: 预期, prev: 前值, per: 报告期}]。结构不对返回 None；该日没有事件返回 []。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return None
+    out, seen = [], set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        t = parse_iso(r.get("time"))
+        name = str(r.get("event") or "").strip()
+        if t is None or not name or t.astimezone(ET).date() != day:
+            continue
+        if (iso(t), name.lower()) in seen:              # 2026-11-22 实测：接口返回的列表里每个事件出现两遍，只留一份
+            continue
+        seen.add((iso(t), name.lower()))
+
+        def txt(k):
+            v = r.get(k)
+            return None if v is None or str(v).strip() == "" else str(v).strip()[:24]
+
+        out.append({"t": iso(t), "name": name[:80], "type": str(r.get("type") or "").strip().lower(),
+                    "fc": txt("forecast"), "prev": txt("prev"), "per": txt("reported_period")})
+    out.sort(key=lambda x: x["t"])
+    return out[:40]
+
+
+def cal_key_event(cfg: Cfg, ev: dict) -> bool:
+    """倒计时 / 简报里标 ⭐ 的"高影响事件"：UW 标为 FOMC 的事件（议息声明、纪要等），或名称含 COUNTDOWN_KEYWORDS 里的词
+    （默认：FOMC / Warsh / Fed Chair / FRB Chair / Federal Reserve Chair —— 现任美联储主席 Warsh 2026-05-22 起接替 Powell；
+    UW 把官员讲话写成 "FRB New York President John Williams speaks at …"，类型常常只是 report，所以不能只看类型）。"""
+    nm = (ev.get("name") or "").lower()
+    return ev.get("type") == "fomc" or any(k in nm for k in cfg.cd_keywords)
+
+
+_FED_WORDS = re.compile(r"\b(FRB|Fed|Federal Reserve)\b", re.I)
+_SPEAK_WORDS = re.compile(r"\b(speaks?|speech|remarks)\b", re.I)
+
+
+def cal_is_speaker(ev: dict) -> bool:
+    """美联储官员讲话类事件：类型是 fed-speaker，或者名称里既有 FRB / Fed / Federal Reserve 又有 speaks / speech / remarks
+    （UW 常把这类事件的类型标成普通 report）。只用来在简报里把"其他官员讲话"合并成一行。"""
+    nm = ev.get("name") or ""
+    return ev.get("type") == "fed-speaker" or bool(_FED_WORDS.search(nm) and _SPEAK_WORDS.search(nm))
+
+
+def short_speaker(name: str) -> str:
+    """合并行里的讲话名称去掉 "at / on / in …" 之后的场地、主题（"… speaks at University of Mount Saint Vincent" → "… speaks"），太长的截到 60 个字。"""
+    nm = re.split(r"\s+(?:at|on|in)\s+", name, maxsplit=1)[0].strip() or name
+    return nm if len(nm) <= 60 else nm[:59] + "…"
+
+
+def range_from_bars(uw, cfg: Cfg, day: date, sleep=time.sleep):
+    """某个交易日常规时段（9:30–16:00）的振幅和收盘价，用 UW 的 1 分钟线算。
+    返回 (记录或 None, 状态)：ok / empty（该日没有数据，多半休市）/ error（接口出错或数据不全，不用）。"""
+    bars, diag = fetch_spy_bars(uw, cfg, day, sleep=sleep)
+    if len(bars) >= 150:                    # 半日市（13:00 收盘）约 210 根；明显偏少说明数据不全
+        hi, lo = max(b["h"] for b in bars), min(b["l"] for b in bars)
+        return {"r": round(hi - lo, 2), "c": round(bars[-1]["c"], 2), "src": "bars"}, "ok"
+    if bars or any(" HTTP " in x for x in diag):
+        return None, "error"
+    return None, "empty"
+
+
+# ----------------------------------------------------------------------------
 # 引擎：逐周期更新信号 → 事件 → 共振 → 推送队列
 # ----------------------------------------------------------------------------
 class Engine:
@@ -1125,6 +1267,9 @@ class Engine:
         self.s = state if state else new_state("")
         self.s.setdefault("journal", [])        # 兼容旧状态文件（STATE_VERSION 不变）
         self.s.setdefault("day_px", [])
+        for k, v in (("rng", {}), ("act", None), ("cal", None), ("pre", []),        # 第三批新增字段：旧状态文件里没有 → 补默认值
+                     ("shadow", {"log": [], "last": {}}), ("shadow_cum", {"days": []})):
+            self.s.setdefault(k, v)
         self.new_events: list = []
         self.view: dict = {}
 
@@ -1184,7 +1329,7 @@ class Engine:
             item["html"] = True                                          # 重新加载状态后仍按 HTML 发送
         s["outbox"].append(item)
         s["counters"]["silent" if silent else "pushed"] += 1
-        if kind in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid"):
+        if kind in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid", "pre", "countdown"):
             s["counters"]["k_" + kind] = s["counters"].get("k_" + kind, 0) + 1      # 收盘摘要里按类型统计
         if P is not None and kind in ("conf", "single", "mega", "conf_run", "fastmove"):
             try:
@@ -1208,6 +1353,16 @@ class Engine:
         self.s["outbox"] = old.get("outbox", [])
         self.s["greek"] = None
         self.s["journal"] = old.get("journal", [])
+        rng = old.get("rng") or {}                                   # 跨日保留：每日振幅（最近 40 个交易日）和影子记录统计
+        self.s["rng"] = {k: rng[k] for k in sorted(rng)[-40:]}
+        self.s["shadow_cum"] = old.get("shadow_cum") or {"days": []}
+
+    def roll_day(self, now) -> str:
+        """跨日则重置当天状态（保留跨日的字段），返回今天的日期字符串（ET）。可重复调用。"""
+        today = now.astimezone(ET).strftime("%Y-%m-%d")
+        if self.s.get("date") != today:
+            self.reset_day(today)
+        return today
 
     # ---------- 价格基础信息 ----------
     def update_session(self, now, P):
@@ -1406,9 +1561,11 @@ class Engine:
         return thr
 
     def update_fastmove(self, now, P):
-        """10 分钟内（价格样本约 15 秒一个）自窗口低点上涨 / 自高点下跌 ≥ max($2, 2.5×近期每分钟波动×√10)，触发"快速异动"。
+        """N 分钟内（默认 5 分钟；价格样本约 15 秒一个）自窗口低点上涨 / 自高点下跌 ≥ max($2, FASTMOVE_SIGMA_MULT×近期每分钟波动×√N)，触发"快速异动"。
+        默认 FASTMOVE_SIGMA_MULT=0，即固定的"5 分钟 $2"线；想回到旧规则（10 分钟 / 2.5 倍波动）把 FASTMOVE_MINUTES=10、FASTMOVE_SIGMA_MULT=2.5。
         同方向：此后价格每再多走一个门槛（相对上一次提醒价），就再提醒一次（第 N 次，附"自首次累计"）；30 分钟没有新的提醒则视为这一波结束。
-        反方向触发 = 新的一波（第 1 次）。不设同方向冷却——趋势走得越远越要提醒。"""
+        反方向触发 = 新的一波（第 1 次）。不设同方向冷却——趋势走得越远越要提醒。
+        新的一波若是接着一条"预备"（同方向、PRE_HIT_MIN 分钟内）来的，会在消息里标"承接 hh:mm 的预备"。"""
         cfg, s = self.cfg, self.s
         ts = now.timestamp()
         win = [p for (t, p) in s["px_hist"] if t >= ts - cfg.fm_window_min * 60]
@@ -1426,20 +1583,28 @@ class Engine:
         if not d:
             return
         sgn = 1 if d == "up" else -1
+        pre = None
         if fm and fm["dir"] == d:
             if (P - fm["last_px"]) * sgn < thr:               # 还没比上一次提醒多走一个门槛
                 return
             fm["n"] += 1
         else:
             fm = s["fm"] = {"dir": d, "n": 1, "first_t": iso(now), "first_px": lo if d == "up" else hi}
+            if cfg.precursor:
+                pre = self.link_precursor(now, d)             # 这一波是不是接着某条"预备"来的
         fm["last_px"], fm["last_t"], fm["thr"] = P, iso(now), thr
         mv = up if d == "up" else dn
         ref = lo if d == "up" else hi
         cum = P - fm["first_px"]
         text = (f"快速{'拉升' if d == 'up' else '下杀'} {mv:+.2f}（{cfg.fm_window_min:.0f}分钟内 {ref:.2f}→{P:.2f}，阈值 ±{thr:.2f}）"
-                + (f"｜第{fm['n']}次，自 {hm(parse_iso(fm['first_t']))} 首次累计 {cum:+.2f}" if fm["n"] >= 2 else ""))
+                + (f"｜第{fm['n']}次，自 {hm(parse_iso(fm['first_t']))} 首次累计 {cum:+.2f}" if fm["n"] >= 2 else "")
+                + (f"｜承接 {hm(parse_iso(pre['t']))} 的预备" if pre else ""))
+        extra = {"from_pre": pre["t"], "lead": pre["res"]["lead"]} if pre else {}
         self.add_event(now, "fastmove", d, text, P, n=fm["n"], first_t=fm["first_t"], first_px=round(fm["first_px"], 2),
-                       cum=round(cum, 2), move=round(mv, 2), ref=round(ref, 2), thr=round(thr, 2))
+                       cum=round(cum, 2), move=round(mv, 2), ref=round(ref, 2), thr=round(thr, 2), **extra)
+        sh = s.setdefault("shadow", {"log": [], "last": {}})            # 每次快速异动提醒的时间 / 方向 / 第几次：收盘摘要统计"预备、影子记录之后有没有出现新一波"用
+        sh["fm"] = (sh.get("fm") or []) + [[round(now.timestamp()), d, fm["n"]]]
+        sh["fm"] = sh["fm"][-200:]
 
     # ---------- 里程碑：参考点每走出 ±MOMENTUM_PCT% 记一次（仅面板 / 可选的单独推送） ----------
     def update_momentum(self, now, P):
@@ -1868,9 +2033,10 @@ class Engine:
                 self.queue_push(now, "single", text, silent=False, P=P, d=d, brief=e["text"])
 
     # ================= v2 版面：标题 + 一句话结论 + 五点位梯子 + 结构 / 资金 / 动量 三块 =================
-    def ladder_lines(self, P) -> list:
+    def ladder_lines(self, P, px_label: str = "现价") -> list:
         """五点位梯子（等宽块里一行一个，按价格从高到低）：Gamma Flip、Call Wall、现价、Put Wall、磁吸。
-        数字在前、名称在行尾（中文放行尾，数字列才不会错位）；离现价超过 FAR_PCT 的点位标"远"；缺哪个点位就不显示哪一行。"""
+        数字在前、名称在行尾（中文放行尾，数字列才不会错位）；离现价超过 FAR_PCT 的点位标"远"；缺哪个点位就不显示哪一行。
+        px_label：价格行的名字（盘前简报里叫"盘前价"，其余都是"现价"）。"""
         v, s, cfg = self.view, self.s, self.cfg
         prim = v.get("prim") or {}
         zone = s["zone"].get("last")
@@ -1884,12 +2050,12 @@ class Engine:
             items.append((prim["put"], "Put Wall"))
         if prim.get("magnet") is not None:
             items.append((prim["magnet"], "磁吸"))
-        rows = [(px, nm, False) for px, nm in items] + [(P, "现价", True)]
+        rows = [(px, nm, False) for px, nm in items] + [(P, px_label, True)]
         rows.sort(key=lambda r: -r[0])                    # 稳定排序：和某个点位同价时，现价排在它后面
         out = []
         for px, nm, is_px in rows:
             if is_px:
-                out.append(f"{px:7.2f} {'=' * 13}  现价")
+                out.append(f"{px:7.2f} {'=' * 13}  {px_label}")
             else:
                 dlt = px - P
                 pc = dlt / P * 100.0
@@ -2115,7 +2281,8 @@ class Engine:
         d, n = e["dir"], e.get("n") or 1
         head = f"💨 {cfg.symbol} 快速{'拉升' if d == 'up' else '下杀'} {dir_label(d)}" + (f" · 第{n}次" if n >= 2 else "") + f" · {hm(now)} ET"
         verdict = (f"{cfg.fm_window_min:.0f}分钟 {e['move']:+.2f}（{e['ref']:.2f}→{P:.2f}）"
-                   + (f"｜自 {hm(parse_iso(e['first_t']))} 首次累计 {e['cum']:+.2f}" if n >= 2 else "") + f"｜门槛 ±{e['thr']:.2f}")
+                   + (f"｜自 {hm(parse_iso(e['first_t']))} 首次累计 {e['cum']:+.2f}" if n >= 2 else "") + f"｜门槛 ±{e['thr']:.2f}"
+                   + (f"｜承接 {hm(parse_iso(e['from_pre']))} 的预备（领先 {e['lead']:.1f} 分钟）" if e.get("from_pre") else ""))
         return self.v2_build(now, P, head, verdict)
 
     def build_struct(self, now, P, e):
@@ -2284,8 +2451,10 @@ class Engine:
         g = s.get("greek")
         if g:
             segs.append(("t", f"日度净Gamma（OI口径）：{'偏正' if g['net'] > 0 else '偏负'}（净占比 {g['ratio'] * 100:+.0f}%）"))
-        counts = [f"{KIND_NAME[k]} {c.get('k_' + k, 0)}" for k in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid") if c.get("k_" + k)]
+        counts = [f"{KIND_NAME[k]} {c.get('k_' + k, 0)}" for k in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid", "pre", "countdown")
+                  if c.get("k_" + k)]
         segs.append(("t", "今日提醒：" + ("｜".join(counts) if counts else "无") + f"（响铃 {c['pushed']} 条｜静音 {c['silent']} 条，含本条之前）"))
+        segs.extend(self.pre_shadow_segs(now))
         segs.append(("t", DISCLAIMER))
         html = cfg.fmt_v2
         out = render_segs(segs, html=html)
@@ -2341,13 +2510,512 @@ class Engine:
         except Exception:  # noqa: BLE001
             return ""
 
+    # ================= 第三批：预警层（盘前简报 / 定时倒计时 / 预备 / 影子记录）=================
+    # 原则：只用本周期已经取到的数据（日历和前几日振幅每天各取一次，在盘前或开盘第一个周期），盘中不增加任何接口调用；每一层都有独立开关。
+    # ---------- 今日活跃度 ----------
+    def prev_ranges(self, now, n: int = 5) -> list:
+        """今天之前最近 n 个有数据的交易日：[(日期, 振幅美元, 收盘价)]，由近到远。休市日（没有数据）自动跳过，最多回看 12 个工作日。"""
+        today = now.astimezone(ET).date()
+        rng = self.s.get("rng") or {}
+        out = []
+        for d in prev_weekdays(today, 12):
+            rec = rng.get(d.isoformat())
+            r = num(rec.get("r")) if isinstance(rec, dict) else None
+            if r is not None and r > 0:
+                out.append((d.isoformat(), r, num(rec.get("c"))))
+                if len(out) >= n:
+                    break
+        return out
+
+    def r30_range(self, now):
+        """开盘后 30 分钟的价格振幅：(振幅美元, 开盘读数, 分钟数)；这段时间里的分钟样本不足 15 个返回 None。
+        用的是 day_px（每分钟最后一个价格，实盘里本来就在记），不增加接口调用。"""
+        d = now.astimezone(ET).date()
+        t0 = datetime.combine(d, parse_hhmm(self.cfg.win_start), tzinfo=ET).timestamp()
+        pts = [p for (t, p) in (self.s.get("day_px") or []) if t0 <= t < t0 + 1800]
+        if len(pts) < 15:
+            return None
+        return max(pts) - min(pts), pts[0], len(pts)
+
+    def act_update(self, now, P=None):
+        """今天的活跃度，只分"高 / 平常"两档，数据不足时不判断（回放里中间档的日子没有区分度，所以不设）：
+        ① 盘前：前 5 个交易日的平均振幅 ≥ 前一日收盘价的 ACT_HIGH_PCT%（默认 1.1%）→ 高；至少要有 3 个交易日的数据；
+        ② 开盘 30 分钟后（10:00）复核一次：这 30 分钟的价格振幅 ≥ 开盘读数的 ACT_R30_PCT%（默认 0.41%，约 $3）→ 判为高（只升不降）。
+        每个周期都可以调用（便宜）；复核只做一次。"""
+        cfg, s = self.cfg, self.s
+        act = s.get("act")
+        if not isinstance(act, dict):
+            act = s["act"] = {}
+        for k, v in (("lvl", None), ("a5", None), ("a5p", None), ("n", 0), ("r30", None), ("r30p", None),
+                     ("r30_done", False), ("up", False), ("fetched", None)):
+            act.setdefault(k, v)
+        rows = self.prev_ranges(now, 5)
+        act["n"] = len(rows)
+        base = None
+        if len(rows) >= 3:
+            a5 = sum(r for _, r, _ in rows) / len(rows)
+            pc = next((c for _, _, c in rows if c), None)             # 前一个交易日的收盘价（rows 由近到远）
+            act["a5"] = round(a5, 2)
+            act["a5p"] = round(a5 / pc * 100.0, 2) if pc else None
+            if act["a5p"] is not None:
+                base = "high" if act["a5p"] >= cfg.act_high_pct else "normal"
+        else:
+            act["a5"] = act["a5p"] = None
+        d = now.astimezone(ET).date()
+        t_open = datetime.combine(d, parse_hhmm(cfg.win_start), tzinfo=ET).timestamp()
+        if not act["r30_done"] and d.isoformat() == s["date"] and now.timestamp() >= t_open + 1800:
+            r = self.r30_range(now)
+            act["r30_done"] = True                                       # 10:00 之后这段数据不会再增加：只复核一次（数据不够就放弃）
+            if r is not None and r[1]:
+                act["r30"], act["r30p"] = round(r[0], 2), round(r[0] / r[1] * 100.0, 2)
+        lvl = base
+        if act.get("r30p") is not None:
+            if act["r30p"] >= cfg.act_r30_pct:
+                act["up"] = base != "high"
+                lvl = "high"
+            elif lvl is None:
+                lvl = "normal"                                           # 没有历史数据时只能凭开盘 30 分钟：不够高就记"平常"
+        act["lvl"] = lvl
+
+    def act_text(self) -> str:
+        """一句话活跃度（简报 / 面板用）。"""
+        cfg, a = self.cfg, self.s.get("act") or {}
+        lvl = a.get("lvl")
+        if lvl is None:
+            return "暂时无法判断（前几日的振幅数据不足）"
+        parts = []
+        if a.get("a5p") is not None:
+            parts.append(f"前{a.get('n')}日平均振幅 ${a['a5']:.1f}（{a['a5p']:.2f}%｜线 {cfg.act_high_pct:g}%）")
+        if a.get("r30p") is not None:
+            parts.append(f"开盘30分钟振幅 ${a['r30']:.2f}（{a['r30p']:.2f}%｜线 {cfg.act_r30_pct:g}%）" + ("→复核判为高" if a.get("up") else ""))
+        return {"high": "高", "normal": "平常"}.get(lvl, "?") + ("｜" + "｜".join(parts) if parts else "")
+
+    def fm_today(self) -> int:
+        """今天已经出现的快速异动提醒条数。并进"共振"消息里的那几条不计入 k_fastmove 计数，但事件记录里有，所以两边取大的。"""
+        s = self.s
+        return max(int(s["counters"].get("k_fastmove", 0) or 0), sum(1 for e in s["day_events"] if e["kind"] == "fastmove"))
+
+    def act_line(self, now) -> str:
+        """实时面板里的一行：今天活跃度 + 预备的状态。三个相关开关都关着就不显示。"""
+        cfg, s = self.cfg, self.s
+        if not (cfg.brief or cfg.precursor):
+            return ""
+        parts = ["活跃度：" + self.act_text()]
+        a = s.get("act") or {}
+        if cfg.brief and not a.get("r30_done") and a.get("lvl") is not None:
+            parts.append("10:00 用开盘30分钟复核（只升不降）")
+        if cfg.precursor and cfg.fastmove:
+            pres = s.get("pre") or []
+            gate = a.get("lvl") == "high" or self.fm_today() > 0
+            if pres:
+                parts.append(f"预备 {len(pres)}/{cfg.pre_cap} 次（最近 {hm(parse_iso(pres[-1]['t']))}）")
+            else:
+                parts.append("预备：" + ("已开启，今天还没有" if gate else "未开启（活跃度平常、今天还没有快速异动）"))
+        return "｜".join(parts)
+
+    # ---------- 定时事件（UW 经济日历）----------
+    def session_events(self, now):
+        """今天的定时事件里落在常规交易时段内的（按时间升序）。日历没取到返回 None（和"今天没有事件"区分开）。"""
+        cal = self.s.get("cal")
+        if not cal or not cal.get("ok") or cal.get("date") != self.s["date"]:
+            return None
+        lo, hi = parse_hhmm(self.cfg.win_start), parse_hhmm(self.cfg.win_end)
+        out = []
+        for ev in cal.get("events") or []:
+            t = parse_iso(ev.get("t"))
+            if t is not None and lo <= t.astimezone(ET).time() < hi:
+                out.append(ev)
+        return out
+
+    def brief_event_lines(self, now) -> list:
+        """简报里的"今天盘中的定时事件"：⭐ = 高影响（会触发倒计时），其余官员讲话合并成一行，最多 8 行。"""
+        evs = self.session_events(now)
+        if evs is None:
+            cal = self.s.get("cal") or {}
+            why = cal.get("err")
+            retry = "；这个接口当前读不到（权限 / 套餐 / 接口变动），今天不再重试" if cal.get("perm") else "；开盘后每 10 分钟自动重试"   # 401/402/403/404/422 当天不重试
+            return ["（经济日历没读到" + (f"：{why}" if why else "") + retry + "。议息等重大事件请自己对一下日历）"]
+        if not evs:
+            return ["今天盘中没有登记的定时事件"]
+        out, spk = [], []
+        for ev in evs:
+            t, key = hm(parse_iso(ev["t"])), cal_key_event(self.cfg, ev)
+            if cal_is_speaker(ev) and not key:
+                spk.append(f"{t} {short_speaker(ev['name'])}")
+                continue
+            det = "｜".join(x for x in ((f"预期 {ev['fc']}" if ev.get("fc") else ""), (f"前值 {ev['prev']}" if ev.get("prev") else "")) if x)
+            out.append(("⭐ " if key else "") + f"{t} {ev['name']}" + (f"（{det}）" if det else ""))
+        if spk:
+            out.append("其他官员讲话：" + "；".join(spk[:4]) + (f" 等共 {len(spk)} 场" if len(spk) > 4 else ""))
+        if len(out) > 8:                                  # 太多时保留全部 ⭐ 行（高影响事件不能被挤掉），其余按时间先后补满 7 行
+            keep = [i for i, x in enumerate(out) if x.startswith("⭐")][:7]
+            for i in range(len(out)):
+                if len(keep) >= 7:
+                    break
+                if i not in keep:
+                    keep.append(i)
+            keep.sort()
+            out = [out[i] for i in keep] + [f"…另有 {len(out) - len(keep)} 项"]
+        return out
+
+    # ---------- L0 盘前简报 ----------
+    def fm_rule_text(self) -> str:
+        cfg = self.cfg
+        if cfg.fm_mult > 0:
+            return f"{cfg.fm_window_min:.0f}分钟内单向走出 max(${cfg.fm_floor:g}，{cfg.fm_mult:g}×近期每分钟波动×√{cfg.fm_window_min:.0f})"
+        return f"{cfg.fm_window_min:.0f}分钟内单向走出 ${cfg.fm_floor:g}"
+
+    def pre_gate_text(self) -> str:
+        cfg, a = self.cfg, self.s.get("act") or {}
+        if a.get("lvl") == "high":
+            return f"今天活跃度为高 → {cfg.pre_start} 起开启（每天最多 {cfg.pre_cap} 次，间隔 ≥{cfg.pre_cooldown_min:.0f} 分钟）。"
+        return (f"只在『活跃度高』的日子、或当天已出现过快速异动之后才开启（每天最多 {cfg.pre_cap} 次）；"
+                f"今天{'活跃度平常' if a.get('lvl') == 'normal' else '活跃度暂时未知'} → 先不开，一旦出现快速异动、或 10:00 复核升为高就会开启。")
+
+    def build_brief(self, now, P, late: bool = False):
+        cfg, v = self.cfg, self.view
+        title = f"🌅 {cfg.symbol} 盘前简报 · {hm(now)} ET" + ("（开盘后补发·静音）" if late else "（静音）")
+        segs = [("b", title), ("t", "今天活跃度：" + self.act_text())]
+        if P is not None:
+            segs.append(("pre", self.ladder_lines(P, "现价" if late else "盘前价")))
+            age = v.get("price_age")
+            if not late and age is not None and age > 7200:
+                segs.append(("t", f"⚠ 这个价格是 {fmt_age(age)}前的（盘前没有新成交，或今天休市）；点位仍按最近一次数据计算。"))
+        else:
+            prim = v.get("prim") or {}
+            lv = [f"{nm} {prim[k]:.2f}" for k, nm in (("flip", "Flip"), ("call", "Call Wall"), ("put", "Put Wall"), ("magnet", "磁吸")) if prim.get(k) is not None]
+            segs.append(("t", "点位：" + ("｜".join(lv) if lv else "暂时读不到") + "（价格暂时读不到，所以没有距离）"))
+        segs.append(("b", "【今天盘中的定时事件】ET｜UW 经济日历"))
+        segs.extend(("t", ln) for ln in self.brief_event_lines(now))
+        segs.append(("b", "【今天怎么用】"))
+        if cfg.fastmove:
+            segs.append(("t", f"💨 快速异动（响铃）：{self.fm_rule_text()}；同方向走得更远会继续响。"))
+            if cfg.precursor:
+                segs.append(("t", f"👀 预备（静音）：{cfg.pre_window_min:.0f}分钟内已走 ≥${max(cfg.pre_min_usd, cfg.pre_frac * cfg.fm_floor):.2f}、还没到异动线时发一条，意思是\"去看一眼盘面\"，"
+                                  f"不是入场信号（回放里领先时间的中位数只有约 1 分钟）。" + self.pre_gate_text()))
+        if cfg.countdown:
+            segs.append(("t", f"⏰ 倒计时（响铃）：议息 / 美联储主席讲话等高影响事件前 {cfg.cd_lead_min:.0f} 分钟提醒一次。"))
+        segs.append(("t", "🔁 10:00 用开盘 30 分钟的波动复核活跃度（只升不降），结果显示在实时面板里，不另发消息。"))
+        segs.append(("t", HIST_NOTE))
+        segs.append(("t", DISCLAIMER))
+        html = cfg.fmt_v2
+        out = render_segs(segs, html=html)
+        return HTMLText(out) if html else out
+
+    def brief_due(self, now) -> bool:
+        """盘前时段里，简报是不是该发了（到 BRIEF_AT 且今天还没发过）。"""
+        cfg, s = self.cfg, self.s
+        if not cfg.brief or s["notified"].get("brief") == s["date"]:
+            return False
+        return parse_hhmm(cfg.brief_at) <= now.astimezone(ET).time() < parse_hhmm(cfg.win_start)
+
+    def maybe_brief(self, now, P, late: bool = False):
+        """每天最多一条（静音）。late=False：盘前（BRIEF_AT～开盘）；late=True：开盘后脚本才第一次运行，到 BRIEF_UNTIL 之前补发，之后不补。"""
+        cfg, s = self.cfg, self.s
+        if not cfg.brief or s["notified"].get("brief") == s["date"]:
+            return
+        t = now.astimezone(ET).time()
+        if late:
+            if not (parse_hhmm(cfg.win_start) <= t < parse_hhmm(cfg.brief_until)):
+                return
+            # 还没取过日历 / 前几日振幅（脚本开盘后才启动时，第一个周期取不了）：先等一两个周期，让简报里有内容；
+            # 从第一次来补发时算起最多等 2 分钟，再不行就按现有的发
+            cal, act = s.get("cal") or {}, s.get("act")
+            if not isinstance(act, dict):
+                act = s["act"] = {}
+            if not (cal.get("tried") and (act.get("tries") or act.get("fetched"))):
+                w = parse_iso(act.get("wait"))
+                if w is None:
+                    act["wait"] = iso(now)
+                    return
+                if (now - w).total_seconds() < 120:
+                    return
+        elif not (parse_hhmm(cfg.brief_at) <= t < parse_hhmm(cfg.win_start)):
+            return
+        if not self.once_per_day("brief"):
+            return
+        self.queue_push(now, "brief", self.build_brief(now, P, late), silent=True)
+
+    def pre_open(self, now, snap):
+        """开盘前（BRIEF_FROM～开盘）的一个周期：不做信号评估，只在 BRIEF_AT 之后发一次盘前简报。"""
+        self.new_events = []
+        self.roll_day(now)
+        q = snap.get("quote")
+        P = q["price"] if q else None
+        age = (now.astimezone(UTC) - q["ts"]).total_seconds() if (q and q.get("ts")) else None
+        self.view = {"P": P, "q": q, "price_age": age, "closed": True, "stale": False, "force": False, "prim": snap.get("primary"),
+                     "live": snap.get("live"), "wall_src": snap.get("wall_src"), "tide": None, "prints": None,
+                     "caps": snap.get("caps", {}), "x0": None, "tide_day": None}
+        self.act_update(now, P)
+        self.maybe_brief(now, P, late=False)
+
+    # ---------- L1 定时倒计时 ----------
+    def check_countdown(self, now):
+        """高影响定时事件（FOMC / 美联储主席讲话等，见 cal_key_event）开始前 COUNTDOWN_LEAD_MIN 分钟，响铃提醒一次。
+        只在日历取到了才有；每个事件只提醒一次（记在 cal["sent"]）；脚本晚了一点启动、事件已进入"前 N 分钟"也会补发，事件已开始则不发。"""
+        cfg, s = self.cfg, self.s
+        cal = s.get("cal")
+        if not cfg.countdown or not cal or not cal.get("ok") or cal.get("date") != s["date"]:
+            return
+        sent = cal.setdefault("sent", [])
+        due = []
+        for ev in cal.get("events") or []:
+            t = parse_iso(ev.get("t"))
+            if t is None or ev["t"] in sent or not cal_key_event(cfg, ev):
+                continue
+            if 0 < (t - now).total_seconds() <= cfg.cd_lead_min * 60:
+                due.append((t, ev))
+        if not due:
+            return
+        due.sort(key=lambda x: x[0])
+        for _, ev in due:
+            sent.append(ev["t"])
+        self.queue_push(now, "countdown", self.build_countdown(now, self.view.get("P"), due), silent=False)
+
+    def build_countdown(self, now, P, due):
+        """due = [(事件时间, 事件)]（按时间升序）。同一轮到期的多个事件合并成一条消息。"""
+        cfg = self.cfg
+        mins = max(1, math.ceil((due[0][0] - now).total_seconds() / 60.0))
+        title = f"⏰ {cfg.symbol} 定时事件倒计时 · {hm(now)} ET"
+        what = "；".join(f"{hm(t)} {ev['name']}" for t, ev in due)
+        verdict = f"{mins} 分钟后：{what}" + (f"｜现价 {P:.2f}" if P is not None else "")
+        det = [f"{ev['name']}：" + "｜".join(x for x in ((f"预期 {ev['fc']}" if ev.get("fc") else ""), (f"前值 {ev['prev']}" if ev.get("prev") else "")) if x)
+               for _, ev in due if ev.get("fc") or ev.get("prev")]
+        extra = [("t", x) for x in det[:3]]
+        extra.append(("t", "数据 / 讲话前后价格可能快速来回，也可能先扫两边再选方向；本条只提醒时间，不预测方向。"))
+        if P is not None:
+            return self.v2_build(now, P, title, verdict, d=None, extra=extra, blocks=("mom",))
+        text = render_segs([("b", title), ("t", verdict)] + extra + [("t", DISCLAIMER)], html=cfg.fmt_v2)
+        return HTMLText(text) if cfg.fmt_v2 else text
+
+    # ---------- L2 预备（静音）----------
+    def pre_context_line(self) -> str:
+        cfg, s = self.cfg, self.s
+        a, n_fm = s.get("act") or {}, self.fm_today()
+        why = (["今天活跃度高"] if a.get("lvl") == "high" else []) + ([f"今天已有 {n_fm} 条快速异动提醒"] if n_fm else [])
+        return "开启原因：" + "、".join(why) + f"｜今天第 {len(s['pre'])}/{cfg.pre_cap} 次预备"
+
+    def build_precursor(self, now, P, rec):
+        cfg, v = self.cfg, self.view
+        d, thr = rec["d"], rec["thr"]
+        fm = v.get("fm") or {}
+        got = max(abs(rec["mv"]), fm.get("up", 0.0) if d == "up" else -fm.get("dn", 0.0))
+        gap = max(0.0, thr - got)
+        head = f"👀 {cfg.symbol} 预备 {dir_label(d)} · {hm(now)} ET（静音）"
+        verdict = (f"{cfg.pre_window_min:.0f}分钟 {rec['mv']:+.2f}（{rec['ref']:.2f}→{P:.2f}）｜距快速异动线还差 ${gap:.2f}"
+                   f"（线 ±{thr:.2f}／{cfg.fm_window_min:.0f}分钟）")
+        extra = [("t", self.pre_context_line()),
+                 ("t", "只是“快走到线了”：去看一眼盘面，不是入场信号。快速异动真正触发时会另发响铃提醒，并标出“承接 hh:mm 的预备”。")]
+        return self.v2_build(now, P, head, verdict, d=None, extra=extra, blocks=("mom",))
+
+    def update_precursor(self, now, P):
+        """快速异动之前的"快走到线了"：全部满足才发（静音，每条 = 一次"去看一眼"）：
+        ① 在 PRE_START～PRE_END 之间；② 现在没有快速异动在进行（最近 30 分钟没有快速异动提醒，本周期也没有刚触发）；
+        ③ 门控：今天活跃度=高，或今天已经出现过快速异动；④ 今天不到 PRE_CAP 次，距上一次预备至少 PRE_COOLDOWN_MIN 分钟；
+        ⑤ 最近 PRE_WINDOW_MIN 分钟（价格样本首尾）已走 ≥ max(PRE_MIN_USD, PRE_FRAC × 快速异动线)，但还没到线。"""
+        cfg, s = self.cfg, self.s
+        local = now.astimezone(ET).time()
+        if not (parse_hhmm(cfg.pre_start) <= local < parse_hhmm(cfg.pre_end)):
+            return
+        if any(e["kind"] == "fastmove" for e in self.new_events):
+            return
+        fm = s.get("fm")
+        if fm and self.age_min(fm["last_t"], now) <= 30:
+            return
+        a = s.get("act") or {}
+        if not (a.get("lvl") == "high" or self.fm_today() > 0):
+            return
+        pres = s.setdefault("pre", [])
+        if len(pres) >= cfg.pre_cap or (pres and self.age_min(pres[-1]["t"], now) < cfg.pre_cooldown_min):
+            return
+        r = self.move_since(cfg.pre_window_min, now, P)
+        if r is None:
+            return
+        mv, ref = r
+        thr = self.fm_threshold(P)
+        if abs(mv) < max(cfg.pre_min_usd, cfg.pre_frac * thr) or abs(mv) >= thr:
+            return
+        d = "up" if mv > 0 else "down"
+        rec = {"t": iso(now), "d": d, "px": round(P, 2), "ref": round(ref, 2), "thr": round(thr, 2), "mv": round(mv, 2), "res": None}
+        pres.append(rec)
+        self.queue_push(now, "pre", self.build_precursor(now, P, rec), silent=True, P=P, d=d)
+
+    def link_precursor(self, now, d):
+        """新的一波快速异动出现时：找最近一条同方向、尚未"兑现"、PRE_HIT_MIN 分钟内的预备并标记；返回它（没有则 None）。"""
+        for p in reversed(self.s.get("pre") or []):
+            if p.get("res") is None and p.get("d") == d and self.age_min(p["t"], now) <= self.cfg.pre_hit_min:
+                p["res"] = {"t": iso(now), "lead": round(self.age_min(p["t"], now), 1)}
+                return p
+        return None
+
+    # ---------- 影子记录（只记录、不提醒）----------
+    def update_shadow(self, now, P):
+        """把几类"可能领先快速异动"的情形记下来，收盘摘要里和"随机时点"对比；不发任何消息、不增加接口调用（只用本周期已有的数据）。
+        lvl = 现价靠近 Flip / Call Wall / Put Wall（SHADOW_PROX_USD 以内，方向 = 向该点位的方向）；
+        whale = 0DTE 巨额单；flow = 资金流异动（净权利金 / 大单偏向）。同一类每 SHADOW_COOLDOWN_MIN 分钟最多记一次。"""
+        cfg, s = self.cfg, self.s
+        local = now.astimezone(ET).time()
+        if not (parse_hhmm(cfg.pre_start) <= local < parse_hhmm(cfg.pre_end)):
+            return
+        sh = s.setdefault("shadow", {"log": [], "last": {}})
+        last = sh.setdefault("last", {})
+        log_ = sh.setdefault("log", [])
+
+        def put(key, feat, d):
+            t = last.get(key)
+            if t and self.age_min(t, now) < cfg.shadow_cooldown_min:
+                return
+            last[key] = iso(now)
+            log_.append({"t": iso(now), "f": feat, "d": d, "px": round(P, 2), "k": key})
+
+        prim = self.view.get("prim") or {}
+        zone = s["zone"].get("last")
+        lv = (("flip", zone["center"] if zone else prim.get("flip")), ("call", prim.get("call")), ("put", prim.get("put")))
+        for nm, px in lv:
+            if px is not None and abs(px - P) <= cfg.shadow_prox_usd:
+                put("lvl:" + nm, "lvl", None if abs(px - P) < 0.02 else ("up" if px > P else "down"))
+        for e in self.new_events:
+            if e["kind"] == "mega":
+                put("whale", "whale", e.get("dir"))
+            elif e["kind"] in ("tide", "prints"):
+                put("flow", "flow", e.get("dir"))
+        sh["log"] = log_[-300:]
+
+    def shadow_day_stats(self, now) -> dict:
+        """今天的预备 / 影子记录统计：{"d": 日期, "act": 活跃度, "base": [安静时点数, 其中随后出现新一波的], "f": {名称: [次数, 命中, 随机预计命中, 命中里有方向的, 方向一致的]}}。
+        口径：只算"安静"的时点（此前 30 分钟内没有快速异动提醒）、PRE_START～PRE_END、且之后 PRE_HIT_MIN 分钟的价格数据覆盖 ≥70%；
+        命中 = 之后 PRE_HIT_MIN 分钟内出现新的一波快速异动（"第 1 次"那条）；方向一致 = 那一波的方向和记录的方向相同；
+        随机预计 = 次数 × 当天所有安静时点的命中率（同一天、同一时段的基线，已经排除了"今天本来就很活跃"的影响）。"""
+        cfg, s = self.cfg, self.s
+        H = cfg.pre_hit_min * 60.0
+        day = datetime.strptime(s["date"], "%Y-%m-%d").date()
+        a = datetime.combine(day, parse_hhmm(cfg.pre_start), tzinfo=ET).timestamp()
+        b = datetime.combine(day, parse_hhmm(cfg.pre_end), tzinfo=ET).timestamp()
+        sh = s.get("shadow") or {}
+        fm = sorted((x[0], x[1], x[2]) for x in (sh.get("fm") or []))
+        alerts = [x[0] for x in fm]
+        onsets = [(x[0], x[1]) for x in fm if x[2] == 1]
+        on_ts = [x[0] for x in onsets]
+        mins = sorted(x[0] for x in (s.get("day_px") or []))
+
+        def quiet(t):
+            i = bisect.bisect_right(alerts, t) - 1
+            return i < 0 or t - alerts[i] > 1800.0
+
+        def covered(t):
+            return bisect.bisect_right(mins, t + H) - bisect.bisect_right(mins, t) >= 0.7 * (H / 60.0)
+
+        def nxt(t):
+            i = bisect.bisect_right(on_ts, t)
+            return onsets[i] if i < len(onsets) and onsets[i][0] <= t + H else None
+
+        base_n = base_h = 0
+        for m in mins:
+            if a <= m < b and quiet(m) and covered(m):
+                base_n += 1
+                base_h += 1 if nxt(m) else 0
+        rate = (base_h / base_n) if base_n else None
+        trials = {"pre": [(parse_iso(p["t"]).timestamp(), p.get("d")) for p in (s.get("pre") or []) if parse_iso(p.get("t"))]}
+        for r in sh.get("log") or []:
+            t = parse_iso(r.get("t"))
+            if t is not None:
+                trials.setdefault(r.get("f") or "?", []).append((t.timestamp(), r.get("d")))
+        out = {}
+        for name, lst in trials.items():
+            n = h = nd = hd = 0
+            for t, d in lst:
+                if not (a <= t < b and quiet(t) and covered(t)):
+                    continue
+                n += 1
+                w = nxt(t)
+                if w:
+                    h += 1
+                    if d in ("up", "down"):
+                        nd += 1
+                        hd += 1 if w[1] == d else 0
+            if n:
+                out[name] = [n, h, round(n * rate, 2) if rate is not None else None, nd, hd]
+        return {"d": s["date"], "act": (s.get("act") or {}).get("lvl"), "base": [base_n, base_h], "f": out}
+
+    def shadow_commit(self, now):
+        """把今天的统计存进跨日累计（同一天重复提交只保留最新一份，最多保留 60 个交易日）。"""
+        st = self.shadow_day_stats(now)
+        self.view["shadow_today"] = st
+        cum = self.s.setdefault("shadow_cum", {"days": []})
+        days = [x for x in (cum.get("days") or []) if x.get("d") != st["d"]]
+        days.append(st)
+        cum["days"] = days[-60:]
+
+    def shadow_cum_totals(self) -> dict:
+        days = (self.s.get("shadow_cum") or {}).get("days") or []
+        tot, bn, bh = {}, 0, 0
+        for d in days:
+            b = d.get("base") or [0, 0]
+            bn, bh = bn + b[0], bh + b[1]
+            for name, v in (d.get("f") or {}).items():
+                t = tot.setdefault(name, [0, 0, 0.0, 0, 0])
+                t[0] += v[0]
+                t[1] += v[1]
+                t[2] += v[2] or 0.0
+                t[3] += v[3]
+                t[4] += v[4]
+        return {"days": len(days), "base": [bn, bh], "f": tot}
+
+    def pre_shadow_segs(self, now) -> list:
+        """收盘摘要里的"预备与影子记录"一节：今天各项触发了几次、之后有没有出现新一波快速异动、同条件随机时点预计多少次；再加跨日累计。"""
+        cfg = self.cfg
+        if not (cfg.precursor or cfg.shadow):
+            return []
+        try:
+            st = self.view.get("shadow_today") or self.shadow_day_stats(now)
+            tot = self.shadow_cum_totals()
+        except Exception:  # noqa: BLE001  统计出错不能影响收盘摘要
+            return []
+        names = (("pre", "预备（静音提醒）"), ("lvl", "靠近 Flip / 墙位（仅记录）"), ("whale", "0DTE 巨额单（仅记录）"), ("flow", "资金流异动（仅记录）"))
+        H = f"{cfg.pre_hit_min:.0f}"
+        segs = [("b", "【预备与影子记录】")]
+        n_line = 0
+        for k, nm in names:
+            v = st["f"].get(k)
+            if not v:
+                continue
+            n, h, e, nd, hd = v
+            segs.append(("t", f"{nm}：{n} 次｜之后 {H} 分钟内出现新一波快速异动 {h} 次" + (f"｜随机时点预计 {e:.1f} 次" if e is not None else "")
+                         + (f"｜方向一致 {hd}/{nd}" if nd else "")))
+            n_line += 1
+        if not n_line:
+            segs.append(("t", "今天没有触发预备，也没有可统计的影子记录"))
+        if tot["days"]:
+            cum = [f"{nm.split('（')[0]} {tot['f'][k][0]} 次 命中 {tot['f'][k][1]}（随机预计 {tot['f'][k][2]:.1f}）" for k, nm in names if k in tot["f"]]
+            if cum:
+                segs.append(("t", f"累计 {tot['days']} 个交易日：" + "｜".join(cum)))
+            segs.append(("t", "影子记录只记录、不提醒；每一项累计满 30 次、命中明显多于随机预计、并持续 4–6 周，才会考虑升级成真正的提醒。"))
+        return segs
+
+    def close_bookkeeping(self, now):
+        """收盘时的两件记账：① 把今天的实时振幅记进 rng（供之后几天算活跃度；明天会被 1 分钟线的精确值覆盖）；② 提交今天的统计。
+        任何一步出错都不能影响收盘摘要。"""
+        cfg, s = self.cfg, self.s
+        try:
+            ss = s["session"]
+            if (cfg.brief or cfg.precursor) and ss.get("high") is not None and ss.get("low") is not None:
+                cur = s["rng"].get(s["date"])
+                if not (cur and cur.get("src") == "bars"):
+                    px = self.view.get("P") or ss["high"]
+                    s["rng"][s["date"]] = {"r": round(ss["high"] - ss["low"], 2), "c": round(px, 2), "src": "live"}
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if cfg.shadow or cfg.precursor:
+                self.shadow_commit(now)
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---------- 主入口：一个周期 ----------
     def step(self, now, snap) -> dict:
         cfg = self.cfg
         self.new_events = []
-        today = now.astimezone(ET).strftime("%Y-%m-%d")
-        if self.s.get("date") != today:
-            self.reset_day(today)
+        self.roll_day(now)
         s = self.s
         s["counters"]["cycles"] += 1
         now_u = now.astimezone(UTC)
@@ -2392,11 +3060,21 @@ class Engine:
         if not force and not s["digest_close"] and s["session"]["open"] is not None:
             at = parse_hhmm(cfg.close_digest_at)
             if (closed and s["session"]["was_regular"]) or (now.astimezone(ET).time() >= at):
+                self.close_bookkeeping(now)             # 记下今天的振幅、提交预备 / 影子记录统计（摘要里要用）
                 self.queue_push(now, "digest", self.build_close_digest(now), silent=False)
                 s["digest_close"] = True
                 review = self.build_review(now)
                 if review:
                     self.queue_push(now, "review", review, silent=True)
+
+        # --- 第三批（预警层）：今日活跃度 / 定时事件倒计时 / 开盘后补发的盘前简报。只用已取到的数据，不增加接口调用 ---
+        if not force:
+            if cfg.brief or cfg.precursor:
+                self.act_update(now, P)
+            if cfg.countdown:
+                self.check_countdown(now)
+            if cfg.brief:
+                self.maybe_brief(now, P, late=True)
 
         live_ok = (P is not None) and (not stale) and (not closed)
         if live_ok:
@@ -2417,12 +3095,16 @@ class Engine:
         self.update_impulse(now, P)
         if cfg.fastmove:
             self.update_fastmove(now, P)
+            if cfg.precursor:
+                self.update_precursor(now, P)
         self.update_momentum(now, P)
         self.update_structure_edges(now, P)
         self.update_flow(now, P, snap)
         self.check_run(now, P)          # 先结算旧信号（失效/回撤），再判断是否有新的共振
         conf_dirs = self.eval_confluence(now, P)
         self.single_pushes(now, P, conf_dirs)
+        if cfg.shadow:
+            self.update_shadow(now, P)
         s["prev_price"] = P
         return {"evaluated": True, "events": list(self.new_events)}
 
@@ -2487,6 +3169,9 @@ def render_panel_v2(eng: Engine, now):
         fm = v.get("fm")
         if fm:
             segs.append(("t", f"快速异动门槛 ±{fm['thr']:.2f}：{cfg.fm_window_min:.0f}分钟自低点 {fm['up']:+.2f}｜自高点 {fm['dn']:+.2f}"))
+        al = eng.act_line(now)
+        if al:
+            segs.append(("t", al))
         for b in s["breaks"][-2:]:
             prog = abs(pct_change(P, b["level"]))
             segs.append(("t", f"追踪：{b['label']}{'上破' if b['d'] == 'up' else '下破'}（{b['level']:.2f}，{hm(parse_iso(b['t']))}）后已延伸 {prog:.2f}%（下一档 {b['next']:.2f}%）"))
@@ -2661,8 +3346,9 @@ def render_panel(eng: Engine, now) -> str:
 # 数据抓取调度
 # ----------------------------------------------------------------------------
 class Fetcher:
-    def __init__(self, cfg: Cfg, uw: UW, eng: Engine):
+    def __init__(self, cfg: Cfg, uw: UW, eng: Engine, sleep=time.sleep):
         self.cfg, self.uw, self.eng = cfg, uw, eng
+        self.sleep = sleep
         self.last: dict = {}
         self.cache: dict = {}
         self.disabled: dict = {}
@@ -2699,7 +3385,95 @@ class Fetcher:
             self.disabled[name] = f"{r.status} {r.err}"
         return None
 
-    def snapshot(self, now) -> dict:
+    # ---- 每天只取一次的"预警层"数据：经济日历、前几日振幅（在盘前或开盘第一个周期取；盘中不再取）----
+    def ensure_calendar(self, now):
+        """UW 经济日历（只留今天 ET 的事件）→ eng.s["cal"]。简报和倒计时用。没取到每 10 分钟重试；权限 / 接口不存在这类错误当天不再试。读不到不影响任何其它功能。"""
+        cfg, s = self.cfg, self.eng.s
+        today = now.astimezone(ET).date().isoformat()
+        if cfg.force_run or not (cfg.brief or cfg.countdown) or s.get("date") != today:
+            return
+        cal = s.get("cal")
+        if cal and cal.get("date") != today:
+            cal = None
+        if cal and (cal.get("ok") or cal.get("perm")):
+            return
+        tried = parse_iso(cal.get("tried")) if cal else None
+        if tried and (now - tried).total_seconds() < 600:
+            return
+        rec = {"date": today, "ok": False, "events": [], "tried": iso(now), "err": "取数时程序出错", "sent": list((cal or {}).get("sent") or [])}
+        s["cal"] = rec                                                # 先记下"试过了"：后面万一出异常，也是 10 分钟后才会再试，不会每个周期都去请求
+        r = self.uw.get("/api/market/economic-calendar", None, retries=1)
+        if r.ok:
+            evs = parse_calendar(r.data, now.astimezone(ET).date())
+            if evs is None:
+                rec["err"] = "返回内容无法解析"
+            else:
+                rec["ok"], rec["events"], rec["err"] = True, evs, None
+        else:
+            rec["err"] = f"HTTP {r.status}" + (f" {(r.err or '')[:60]}" if r.err else "")
+            if r.status in (401, 402, 403, 404, 422):
+                rec["perm"] = True
+
+    def ensure_ranges(self, now):
+        """补齐"前几个交易日的振幅"（用 1 分钟线算，存进 eng.s["rng"]，跨日保留），再更新今日活跃度。
+        已经有精确值（src=bars）的日子不重取，所以平时每天只多取 1 天；休市日（没有数据）记 none 并跳过；
+        取不到时依次退回：实盘记录 → 内置的 11 月数据。一次最多花 90 秒；没落实的最多再试 2 次（间隔 10 分钟）。"""
+        cfg, eng = self.cfg, self.eng
+        s = eng.s
+        today = now.astimezone(ET).date()
+        if cfg.force_run or not (cfg.brief or cfg.precursor) or s.get("date") != today.isoformat():
+            return
+        act = s.get("act")
+        if not isinstance(act, dict):
+            act = s["act"] = {}
+        if act.get("fetched") or act.get("tries", 0) >= 3:
+            return
+        tried = parse_iso(act.get("tried"))
+        if tried and (now - tried).total_seconds() < 600:
+            return
+        act["tried"], act["tries"] = iso(now), act.get("tries", 0) + 1
+        rng = s["rng"]
+        t_end = time.monotonic() + 90.0
+        have = errs = fails = 0
+        for d in prev_weekdays(today, 12):
+            if have >= 5:
+                break
+            key = d.isoformat()
+            rec = rng.get(key) if isinstance(rng.get(key), dict) else None
+            if rec and rec.get("src") == "bars" and rec.get("r"):
+                have += 1
+                continue
+            if rec and rec.get("src") == "none":
+                continue
+            if time.monotonic() < t_end and fails < 2:                    # 已有两天出错 = 接口多半有问题：别再逐天硬取（剩下的走后备）
+                got, st = range_from_bars(self.uw, cfg, d, sleep=self.sleep)
+                if st == "ok":
+                    rng[key] = got
+                    have += 1
+                    continue
+                if st == "empty" and key not in SEED_RANGES:
+                    rng[key] = {"r": None, "c": None, "src": "none"}      # 工作日却没有任何数据：休市日
+                    continue
+                fails += 1 if st == "error" else 0
+            errs += 1
+            if rec and rec.get("r"):                                      # 取不到精确值：沿用已有的实盘记录
+                have += 1
+            elif key in SEED_RANGES:
+                rng[key] = {"r": SEED_RANGES[key][0], "c": SEED_RANGES[key][1], "src": "seed"}
+                have += 1
+        if errs == 0 or have >= 5:
+            act["fetched"] = iso(now)
+        eng.act_update(now)
+
+    def ensure_daily(self, now):
+        for fn in (self.ensure_calendar, self.ensure_ranges):
+            try:
+                fn(now)
+            except Exception as e:  # noqa: BLE001  这两项只是锦上添花，任何异常都不能影响主流程
+                log(f"{fn.__name__} 异常：{type(e).__name__}: {safe(e)}")
+
+    def snapshot(self, now, light: bool = False) -> dict:
+        """一个周期的数据快照。light=True（盘前简报用）：只取价格和点位，不取资金流 / 大单 / 0DTE 汇总等。"""
         cfg, eng, sym = self.cfg, self.eng, self.cfg.symbol
         snap = {"now": now, "force": cfg.force_run, "fresh": {}, "flow_new": [], "notices": {}}
         if self.pause_until and now < self.pause_until:
@@ -2754,6 +3528,10 @@ class Fetcher:
         else:
             snap["live"] = snap["primary"]
             snap["fresh"]["live"] = snap["fresh"].get("primary", False)
+        if light:                                          # 盘前简报：到这里就够了
+            snap.update(ticks=None, x0=None, caps={k: v for k, v in self.disabled.items()})
+            self.ensure_daily(now)
+            return snap
         # 3) 净权利金（每分钟 tick）
         if self.due("ticks", now, cfg.ticks_every) or "ticks" not in self.cache:
             self.fetch("ticks", f"/api/stock/{sym}/net-prem-ticks", None, parse_ticks, now)
@@ -2815,13 +3593,15 @@ class Fetcher:
                 snap["notices"]["cap_x0"] = f"0DTE 当日买卖汇总（flow-per-expiry）读不到（{v}），资金块改用“0DTE 大单当日累计”的过渡口径；其余功能不受影响。"
             else:
                 snap["notices"][f"cap_{k}"] = f"接口 {k} 不可用（{v}），相关信号已停用；其余功能不受影响。"
+        self.ensure_daily(now)                             # 放在最后：不拖慢本周期的价格 / 点位
         return snap
 
 
 # ----------------------------------------------------------------------------
 # 推送投递
 # ----------------------------------------------------------------------------
-def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False) -> None:
+def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False, panel: bool = True) -> None:
+    """先发 outbox 里的提醒，再刷新实时面板。panel=False（盘前简报那一轮）：只发提醒，不创建 / 刷新面板。"""
     s = eng.s
     remaining, blocked = [], False
     for item in s["outbox"]:
@@ -2848,7 +3628,7 @@ def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False) 
         blocked = True                       # 网络/限流/5xx：保留重试
         remaining.append(item)
     s["outbox"] = remaining
-    if blocked:
+    if blocked or not panel:
         return
 
     p = s["panel"]
@@ -2879,26 +3659,38 @@ def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False) 
 # ----------------------------------------------------------------------------
 def run_monitor(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep, state_path: str = STATE_FILE) -> None:
     eng = Engine(cfg, load_state(state_path))
-    fetcher = Fetcher(cfg, uw, eng)
+    fetcher = Fetcher(cfg, uw, eng, sleep=sleep)
     start = now_fn()
     consec_err, cycles = 0, 0
     while True:
         now = now_fn()
-        if not cfg.force_run and not in_window(now, cfg):
+        live = cfg.force_run or in_window(now, cfg)
+        pre = (not live) and cfg.brief and in_preopen(now, cfg)          # 盘前（BRIEF_FROM～开盘）：只负责发盘前简报，然后一直等到开盘接着监控
+        if not live and not pre:
             log(f"非监控时段（{cfg.win_start}-{cfg.win_end} ET 工作日），本次触发直接结束。")
             break
         try:
-            snap = fetcher.snapshot(now)
-            res = eng.step(now, snap)
-            deliver(cfg, tg, eng, now)
-            save_state(state_path, eng.s)
-            consec_err = 0
-            v = eng.view
-            log(f"[{hm(now, True)}] 周期{cycles + 1} "
-                f"价格{'OK' if v.get('P') is not None and not v.get('stale') else '异常'}"
-                f"{'' if not cfg.debug else ' P=' + fpx(v.get('P'))} "
-                f"事件{len(res.get('events', [])) if res.get('evaluated') else '-'} "
-                f"待发{len(eng.s['outbox'])} UW调用{uw.calls}/错误{uw.errors}")
+            if pre:
+                eng.roll_day(now)
+                if eng.brief_due(now):
+                    snap = fetcher.snapshot(now, light=True)
+                    eng.pre_open(now, snap)
+                    deliver(cfg, tg, eng, now, panel=False)
+                    save_state(state_path, eng.s)
+                    log(f"[{hm(now, True)}] 盘前简报周期 待发{len(eng.s['outbox'])} UW调用{uw.calls}/错误{uw.errors}")
+                consec_err = 0
+            else:
+                snap = fetcher.snapshot(now)
+                res = eng.step(now, snap)
+                deliver(cfg, tg, eng, now)
+                save_state(state_path, eng.s)
+                consec_err = 0
+                v = eng.view
+                log(f"[{hm(now, True)}] 周期{cycles + 1} "
+                    f"价格{'OK' if v.get('P') is not None and not v.get('stale') else '异常'}"
+                    f"{'' if not cfg.debug else ' P=' + fpx(v.get('P'))} "
+                    f"事件{len(res.get('events', [])) if res.get('evaluated') else '-'} "
+                    f"待发{len(eng.s['outbox'])} UW调用{uw.calls}/错误{uw.errors}")
         except Exception as e:  # noqa: BLE001
             consec_err += 1
             log(f"周期异常（连续第{consec_err}次）：{type(e).__name__}: {safe(e)}")
@@ -3932,6 +4724,45 @@ def sample_messages(cfg: Cfg, now) -> list:
         finally:
             base.s["fm"] = saved
     add("快速异动·第3次", fastmove_3rd)
+
+    # ---- 第三批（预警层）样张：盘前简报 / 倒计时（响铃）/ 预备（静音）/ 承接预备的快速异动 ----
+    day_d = now.astimezone(ET).date()
+    act_hi = {"lvl": "high", "a5": 14.2, "a5p": 1.93, "n": 5, "r30": None, "r30p": None, "r30_done": False, "up": False, "fetched": iso(now)}
+
+    def et_iso(hh, mm):
+        return iso(datetime.combine(day_d, dtime(hh, mm), tzinfo=ET))
+
+    def brief_sample():
+        e = engine(721.30, events=(), flat_min=30.0, start_px=721.3)
+        e.s["act"] = dict(act_hi)
+        e.s["cal"] = {"date": today, "ok": True, "tried": iso(now), "err": None, "sent": [], "events": [
+            {"t": et_iso(10, 0), "name": "ISM Services PMI", "type": "report", "fc": "52.0", "prev": "51.6", "per": "Oct"},
+            {"t": et_iso(10, 30), "name": "Fed Williams Speaks", "type": "fed-speaker", "fc": None, "prev": None, "per": None},
+            {"t": et_iso(14, 0), "name": "FOMC Meeting Minutes", "type": "fomc", "fc": None, "prev": None, "per": None}]}
+        return e.build_brief(now, 721.30, False)
+    add("盘前简报（静音）", brief_sample)
+
+    def countdown_sample():
+        e = engine(P, events=())
+        t = now + timedelta(minutes=8)
+        return e.build_countdown(now, P, [(t, {"t": iso(t), "name": "FOMC Meeting Minutes", "type": "fomc", "fc": None, "prev": None, "per": None})])
+    add("倒计时（响铃）", countdown_sample)
+
+    def precursor_sample():
+        e = engine(P, events=(), flat_min=3.0, start_px=P + 1.6)
+        rec = {"t": iso(now), "d": "down", "px": P, "ref": round(P + 1.6, 2), "thr": 2.0, "mv": -1.6, "res": None}
+        e.s["act"], e.s["pre"] = dict(act_hi), [rec]
+        e.s["counters"]["k_fastmove"] = 2
+        e.view["fm"] = {"up": 0.2, "dn": -1.6, "thr": 2.0, "run": None}
+        return e.build_precursor(now, P, rec)
+    add("预备（静音）", precursor_sample)
+
+    def linked_fastmove_sample():
+        e = engine(P, events=(), flat_min=5.0, start_px=P + 2.2)
+        e.s["fm"] = {"dir": "down", "n": 1, "first_t": iso(now), "first_px": round(P + 2.2, 2), "last_px": P, "last_t": iso(now), "thr": 2.0}
+        return e.build_fastmove(now, P, {"dir": "down", "n": 1, "first_t": iso(now), "first_px": round(P + 2.2, 2), "cum": -2.2, "move": -2.2,
+                                         "ref": round(P + 2.2, 2), "thr": 2.0, "from_pre": iso(t_ago(2.4)), "lead": 2.4})
+    add("快速异动·承接预备", linked_fastmove_sample)
     first = engine(719.35, events=((0.5, "wall_break", "down", "Put Wall 720.00 向下跌破已确认", 719.4,
                                     {"n": 1, "prev_ago": None, "held": 52, "level": 720.0, "chop": False}),), flat_min=6.0, start_px=721.0)
     first.s["broken"]["put"] = {"level": 720.0, "t": iso(now), "chop": False, "n": 1}
@@ -3962,9 +4793,13 @@ def sample_messages(cfg: Cfg, now) -> list:
     fm_more = ((14, "fastmove", "down", "快速下杀 -2.10", 719.3, {"n": 1, "first_t": iso(t_ago(14)), "first_px": 721.4, "cum": -2.1, "move": -2.1, "ref": 721.4, "thr": 2.0}),
                (11, "fastmove", "down", "快速下杀 -4.20", 717.2, {"n": 2, "first_t": iso(t_ago(14)), "first_px": 721.4, "cum": -4.2, "move": -4.2, "ref": 721.4, "thr": 2.0}))
     close = engine(P, events=(flip_ev, wall_ev, fm_ev, whale_ev) + fm_more)
-    close.s["counters"].update(k_conf=1, k_fastmove=3, k_single=1, k_mega=1, pushed=6, silent=3)
+    close.s["counters"].update(k_conf=1, k_fastmove=3, k_single=1, k_mega=1, k_pre=2, pushed=6, silent=5)
     close.s["greek"] = {"net": -2_980_000.0, "ratio": -0.14, "date": today}
     close.view["tide_day"] = {"ncp": 18_400_000.0, "npp": 31_200_000.0}
+    sh_today = {"d": today, "act": "high", "base": [210, 27], "f": {"pre": [2, 1, 0.5, 2, 1], "lvl": [6, 2, 0.8, 4, 2], "whale": [1, 0, 0.1, 0, 0], "flow": [3, 1, 0.4, 3, 2]}}
+    close.view["shadow_today"] = sh_today                     # 示意数据：预备 / 影子记录统计 + 前几天的累计
+    close.s["shadow_cum"] = {"days": [{"d": "（前一日）", "act": "high", "base": [260, 31], "f": {"pre": [3, 1, 0.4, 3, 1], "lvl": [9, 2, 1.0, 6, 3], "flow": [4, 1, 0.6, 4, 2]}},
+                                      {"d": "（前两日）", "act": "normal", "base": [300, 12], "f": {"lvl": [7, 0, 0.3, 0, 0], "whale": [1, 0, 0.0, 0, 0]}}, sh_today]}
     add("收盘摘要", lambda: close.build_close_digest(now))
     return out
 
