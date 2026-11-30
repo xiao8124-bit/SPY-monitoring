@@ -7,6 +7,7 @@ name: UW SPY Monitor
 #   1) cron-job.org 每 15 分钟 POST 一次 workflow_dispatch（主触发，准点）
 #      网址：https://api.github.com/repos/<你的用户名>/<仓库名>/actions/workflows/uw_monitor.yml/dispatches
 #   2) 下面的 schedule 是 GitHub 自带定时器，只作“万一 cron-job.org 失效”的兜底（可能延迟几分钟）
+#      （盘前简报：工作日 09:15 ET 之后的触发会先发一条静音的盘前简报，然后一直等到开盘接着监控；09:15 之前的触发照旧直接结束）
 #   3) 在 Actions 页面手动 Run workflow，可选 mode：monitor / probe / telegram-test / backtest
 #      telegram-test = 测试 Telegram 推送，并把“新版面样张”（示意数据，每条都带样张标注）发到你的 Telegram，用来检查手机上的排版
 #      probe = 探测 UW 接口；新增“第二批功能准备检查”（0DTE 买卖汇总 / 股票成交买卖方向 / 备用合约汇总），盘中跑一次最有用，约需 2～3 分钟
@@ -98,7 +99,8 @@ jobs:
           INVALID_HOLD_MIN: ${{ vars.INVALID_HOLD_MIN }}
           SWING_MIN_PCT: ${{ vars.SWING_MIN_PCT }}
           SWING_CONFIRM_SECONDS: ${{ vars.SWING_CONFIRM_SECONDS }}
-          # 快速异动：10 分钟内走出 ≥ max(最小幅度, 倍数×近期波动)；每日响铃上限 30；其它每类提醒每日响铃上限 10；同一位置 30 分钟内再次突破静音
+          # 快速异动：默认改为“5 分钟内单向走出 $2”（固定线，同方向走得更远会继续提醒）；想回到旧规则（10 分钟 / 2.5 倍波动）：FASTMOVE_MINUTES=10、FASTMOVE_SIGMA_MULT=2.5。
+          # 每日响铃上限 30；其它每类提醒每日响铃上限 10；同一位置 30 分钟内再次突破静音
           FASTMOVE_MINUTES: ${{ vars.FASTMOVE_MINUTES }}
           FASTMOVE_MIN_USD: ${{ vars.FASTMOVE_MIN_USD }}
           FASTMOVE_SIGMA_MULT: ${{ vars.FASTMOVE_SIGMA_MULT }}
@@ -112,6 +114,33 @@ jobs:
           PRINT_BURST_0DTE: ${{ vars.PRINT_BURST_0DTE }}
           PRINT_COUNT_0DTE: ${{ vars.PRINT_COUNT_0DTE }}
           X0_EVERY_SECONDS: ${{ vars.X0_EVERY_SECONDS }}
+          # 2026-11-22 第三批（预警层），默认全部开启；任何一项出问题，在 Variables 里新建同名变量并设为 0 就立刻回到之前的行为（不用改代码）：
+          #   BRIEF=盘前简报（每天 1 条静音：今天活跃度 + 盘中定时事件 + 五点位）｜COUNTDOWN=定时事件倒计时（议息等高影响事件前 10 分钟响铃一次）
+          #   PRECURSOR=预备（静音：离快速异动线不远时提示“去看一眼”）+ 快速异动里的“承接预备”标注｜SHADOW=影子记录（只记录、不提醒，收盘摘要里做统计）
+          BRIEF: ${{ vars.BRIEF }}
+          COUNTDOWN: ${{ vars.COUNTDOWN }}
+          PRECURSOR: ${{ vars.PRECURSOR }}
+          SHADOW: ${{ vars.SHADOW }}
+          # 预警层的可调参数（不建就用默认值）：简报的时间窗（盘前 09:15 起做、09:20 发出；开盘后才启动时最晚补发到 10:00）；活跃度“高”的两条线（前 5 日平均振幅占前收 % / 开盘 30 分钟振幅占开盘 %）；
+          # 倒计时提前几分钟 + 关键词（逗号分隔，名称含这些词的事件也算高影响；不建就用默认 FOMC,Warsh,Fed Chair,FRB Chair,Federal Reserve Chair——Warsh 是现任美联储主席；
+          # 如果在 Variables 里建了这一项，会整体替换默认列表，不是追加）；预备：已走到异动线的比例 / 最少美元 / 看几分钟 / 冷却分钟 / 每日上限 / 生效时间段 / 之后几分钟内出现异动算“命中”；影子记录：靠近点位多少美元 / 冷却分钟
+          BRIEF_FROM: ${{ vars.BRIEF_FROM }}
+          BRIEF_AT: ${{ vars.BRIEF_AT }}
+          BRIEF_UNTIL: ${{ vars.BRIEF_UNTIL }}
+          ACT_HIGH_PCT: ${{ vars.ACT_HIGH_PCT }}
+          ACT_R30_PCT: ${{ vars.ACT_R30_PCT }}
+          COUNTDOWN_LEAD_MIN: ${{ vars.COUNTDOWN_LEAD_MIN }}
+          COUNTDOWN_KEYWORDS: ${{ vars.COUNTDOWN_KEYWORDS }}
+          PRE_FRAC: ${{ vars.PRE_FRAC }}
+          PRE_MIN_USD: ${{ vars.PRE_MIN_USD }}
+          PRE_WINDOW_MIN: ${{ vars.PRE_WINDOW_MIN }}
+          PRE_COOLDOWN_MIN: ${{ vars.PRE_COOLDOWN_MIN }}
+          PRE_CAP: ${{ vars.PRE_CAP }}
+          PRE_START: ${{ vars.PRE_START }}
+          PRE_END: ${{ vars.PRE_END }}
+          PRE_HIT_MIN: ${{ vars.PRE_HIT_MIN }}
+          SHADOW_PROX_USD: ${{ vars.SHADOW_PROX_USD }}
+          SHADOW_COOLDOWN_MIN: ${{ vars.SHADOW_COOLDOWN_MIN }}
           # 回测专用（只在 mode=backtest 时用到）：滑点（美元/张，默认 0.03）、入场延迟（分钟，默认 0）、大单分类回测天数（默认 5，0=不做）
           BT_SLIPPAGE: ${{ vars.BT_SLIPPAGE }}
           BT_DELAY_MIN: ${{ vars.BT_DELAY_MIN }}
