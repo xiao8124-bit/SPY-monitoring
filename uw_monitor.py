@@ -42,6 +42,40 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
                            20 分钟内有没有出现新一波快速异动，并和"同一天随机时点"的命中率对比；同时存进跨日累计（uw_state.json 的 shadow_cum）。
                            累计满 30 次、命中明显多于随机、并持续 4–6 周之后，才考虑把某一项升级成真正的提醒。
 
+第四批·阶段 1（2026-11-29，同样每项都有开关，设成 0 就回到 11/22 的行为；不增加盘中的接口调用）：
+  巨额单 WHALE_BUY_ONLY / WHALE_MAX_DTE   🐋 只发"买方"（成交在 ask 侧）的 Call / Put，且到期日是今天或下一个交易日（周五的"下一个"是下周一）；
+                           卖方、买卖不明的完全不发（以前是静音照发）；多腿组合单仍不算；门槛仍是 WHALE_0DTE_MIN。标题写明到期日（0DTE / 1DTE 11/30（周一））。
+                           资金块（UW 汇总 / 过渡口径）的到期范围同步成"0–1 交易日到期"；"大单偏多/空合计"（prints）不变。
+                           注意：巨额单也是共振里"资金流"的证据之一，所以共振的资金流证据也随之只算买方、0–1 交易日到期。
+                           两个开关都设 0 = 11/22 的规则（只看当天到期、卖方静音也发）。
+  NYSE 日历 CALENDAR_GUARD 内置 2026–2028 休市日 / 提前收盘日（NYSE 官网核对）：休市日不再空跑——先取一次行情核对（行情显示今天有成交就以行情为准，
+                           按交易日运行并响铃警告），确认休市后只发一句"今日美股休市，无简报"并结束；提前收盘日（13:00）13:05 收尾、12:55 发收盘摘要；
+                           到期日按"交易日数"算。设成 0 = 只认周末（旧行为）。日历表覆盖到 2028-12-31，到期前 60 天起每天静音提示更新。
+
+第四批·阶段 2（2026-11-30，同样每项都有开关，设成 0 就回到阶段 1 的行为）：
+  10:00 简报 BRIEF2        每个交易日 10:00 ET（BRIEF2_AT）先发一条响铃的 3 行摘要（价格 / 倾向 / 下一个重点），再发 2–3 条静音的详细消息：
+                           ① 数据时间戳表（前收 / 盘前 / 开盘 / 最新 / ES / VIX / 美债 / 美元 / 原油 / 亚欧，每项带来源和 ET 时间，●=15 分钟内 ○=较旧）、
+                              前瞻三剑客（$TICK 请自己看；HYG 5 分钟线 + 合成 VWAP；UW Market Tide + QQQ / SMH 相对强弱）、单独一张经济日历表（★ 星级 / 预期 / 前值）、盘前盘后财报、重大新闻；
+                           ② 期权结构表（Call Wall / Put Wall / Gamma Flip / 最大 OI 位 / 预期波动区间 / 0–1 交易日到期汇总）；
+                           ③ 量化概率：65 个交易日实测的底数 ± 几条盘面调整（每项幅度是主观定的、未经历史校准，每个结果最多 ±15 个百分点），明写"主观估计、样本数 65"；
+                           ④ 3–5 句白话点评 + 出手纪律（经验法则，非建议）+ 三条规律（幂律肥尾 / 波动聚集 / 日内 U 型，带实测强度）。
+                           数据缺口的处理：公开源（Yahoo / CNBC）→ ETF 代理（标"代理"）→ "数据不可用"；不拿旧数据当实时数据；每个数据都带来源和时间。休市日只发"今日美股休市，无简报"。
+                           简报取数一天只一次（通常 12 次 UW 调用，范围 11–15：公开源读不到时多 3 次 ETF 代理；总预算 30 秒），盘中轮询的调用次数不变；错过 BRIEF2_UNTIL（10:30）就不补发。
+  提醒情境 CTX_TAGS        共振 / 巨额单 / 快速异动 / 结构事件 提醒里多一行"🧭 情境"：时段（经验法则）｜Flip 上 / 下（正 / 负 Gamma）｜临近的 ≥★★★ 数据公布｜10:00 简报倾向；
+                           只用已有的数据，不增加接口调用。
+  Variables               BRIEF2、BRIEF2_AT、BRIEF2_UNTIL、BRIEF2_LOUD（0=摘要也静音）、CTX_TAGS、PUBLIC_QUOTES（0=只用 UW，不连 Yahoo / CNBC）；
+                           MODE=probe 会逐个检查简报用到的接口和公开源；MODE=telegram-test 会发一套 10:00 简报样张。
+
+第四批·阶段 2b（2026-11-30 晚，同样有开关，设成 0 就回到阶段 2 的算法；不增加盘中的接口调用）：
+  前收 / 前几日振幅 RANGE_OFFICIAL   修正两处：① 半日市（比如 11/27，13:00 收盘）：UW 把 13:00 之后的分钟标成盘后，旧算法按 09:30–16:00 钟点圈 1 分钟线，
+                           把盘后几小时也算了进去（存档成振幅 11.39 / 收盘 731.0，官方是 9.54 / 728.32）→ 简报里的"前收"和"前 5 日平均振幅"都偏；
+                           ② 官方收盘价含收盘集合竞价，和"最后一根 1 分钟线的收盘价"可能差几毛（11/30：732.92 vs 732.06）。
+                           现在每天盘前用一次调用取 UW 日线（约一个月），日线里有的日子以日线为准（也会自动纠正已存的错误记录）；日线读不到就退回 1 分钟线（只算 UW 标成常规时段的分钟）。
+                           调用次数：平时每天 1 次（取日线，取代以前每天取 1 天 1 分钟线的那 1 次）；日线读不到时退回逐天取 1 分钟线（和以前一样），
+                           最多试 3 次、间隔 10 分钟。都在盘前补齐这一步里，不在盘中的 15 秒轮询里。
+                           新文件上传得晚也没关系：当天已经被旧版本取过的，新版本会再取一次日线（只一次），把旧记录纠正过来。
+                           MODE=probe 的报告里多一行"前收 / 前几日振幅（日线 ohlc/1d）"：日线读到了几天、上一个交易日的振幅和官方收盘（简报的"前收"用这个数）；读不到会写清原因。
+
 防噪音：Flip 用"区间 + 随波动自适应的缓冲 + 持续确认"，来回震荡时自动降级；共振有冷却时间；
 同一波行情只在升级或明显延续时才再次提醒；"新信号"和"延续/升级提醒"各有每日带提示音上限（超出自动转静音）。
 常用阈值（uw_monitor.yml 里列出的那些）可在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 里
@@ -64,6 +98,7 @@ import sys
 import time
 import traceback
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -275,6 +310,24 @@ class Cfg:
         self.shadow_prox_usd = f("SHADOW_PROX_USD", 0.5)      # 影子记录：现价离 Flip / 墙位这么近（美元）算"靠近"
         self.shadow_cooldown_min = f("SHADOW_COOLDOWN_MIN", 15)
 
+        # ---- 2026-11-29 第四批（阶段 1）：大单只看买方 + 今天 / 下一个交易日到期；NYSE 休市 / 提前收盘日历。每项都有开关，设为 0 就回到旧行为 ----
+        # 把 WHALE_MAX_DTE=0 和 WHALE_BUY_ONLY=0 同时设上 = 完全回到 11/22 的巨额单规则（只看当天到期、卖方静音也发）
+        self.whale_max_dte = max(0, int(f("WHALE_MAX_DTE", 1)))   # 巨额单 / 资金块：到期日距今最多几个"交易日"（0=只看当天=旧；1=今天+下一个交易日，周五的"下一个"是下周一；2=再多一个）
+        self.whale_buy_only = b("WHALE_BUY_ONLY", True)       # 巨额单只发买方（成交在 ask 侧）的 Call / Put；卖方、买卖不明的完全不发（0=旧行为：卖方静音照发）
+        self.cal_guard = b("CALENDAR_GUARD", True)            # NYSE 休市 / 提前收盘日历：休市日只发一句并结束；提前收盘日按 13:00 收尾；到期日按交易日数（0=旧行为，只认周末）
+        self.cal_override: set = set()                        # 运行时记录（不是 Variables）：日历表写休市、但行情显示当天有成交的日期 → 当天按交易日运行
+
+        # ---- 2026-11-29 第四批（阶段 2）：10:00 简报（规则生成）+ 提醒情境标签。每项都有开关，设为 0 就回到阶段 1 的行为 ----
+        self.brief2 = b("BRIEF2", True)                       # 10:00 简报：数据时间戳表 / 期权结构表 / 概率判断 / 白话点评（静音，分几条发）+ 一条响铃的 3 行摘要
+        self.brief2_at = s("BRIEF2_AT", "10:00")              # 简报时间（ET）：脚本在这个时间之后的第一个周期取数并发出
+        self.brief2_until = s("BRIEF2_UNTIL", "10:30")        # 错过了（脚本这之后才启动）就不再补发
+        self.brief2_loud = b("BRIEF2_LOUD", True)             # 3 行摘要响铃（0 = 也静音）
+        self.ctx_tags = b("CTX_TAGS", True)                   # 共振 / 巨额单 / 快速异动 / 结构事件 提醒里加一行"情境"（时段 / Gamma 区 / 数据公布窗口 / 简报倾向）
+        self.public_quotes = b("PUBLIC_QUOTES", True)         # 简报用公开行情源（Yahoo / CNBC）补 UW 没有的 VIX / 美债 / 美元 / 原油 / ES / 亚欧指数；0 = 只用 UW（读不到的写"数据不可用"）
+
+        # ---- 2026-11-30 第四批（阶段 2b）：前几日振幅 / 前收的算法修正（半日市 + 收盘集合竞价）。设为 0 就回到阶段 2 的算法 ----
+        self.range_official = b("RANGE_OFFICIAL", True)       # 前几日的振幅 / 收盘价：优先用 UW 日线（官方常规时段，一次调用取约一个月）；读不到再用 1 分钟线（只算 UW 标成常规时段的）；0 = 旧算法（按 09:30–16:00 钟点圈 1 分钟线）
+
 
 # ----------------------------------------------------------------------------
 # 小工具
@@ -392,17 +445,97 @@ def prev_weekdays(today: date, n: int = 5) -> list:
     return out
 
 
+# ----------------------------------------------------------------------------
+# NYSE 交易日历（休市日 / 提前收盘日）。来源：NYSE 官网 Holidays & Trading Hours 页面 + NYSE Group 2025-12 发布的 2026–2028 休市与提前收盘公告
+# （两处核对一致，2026-11-29）。只用于三件事：①休市日只发一句并结束 ②提前收盘日（13:00）按 13:00 收尾
+# ③"到期日距今几个交易日"（周五的下一个交易日是下周一）。表只覆盖到 CAL_LAST_DAY；之后的日子一律当普通工作日，并在到期前 60 天起每天静音提示一次"请更新"。
+# 遇到临时休市（国葬日之类）表里不会有——行情读不到新成交时仍由原有的"价格数据中断"逻辑处理。
+# ----------------------------------------------------------------------------
+NYSE_HOLIDAYS = {
+    date(2026, 1, 1): "元旦", date(2026, 1, 19): "马丁·路德·金纪念日", date(2026, 2, 16): "总统日", date(2026, 4, 3): "耶稣受难日",
+    date(2026, 5, 25): "阵亡将士纪念日", date(2026, 6, 19): "六月节", date(2026, 7, 3): "独立日（7/4 周六，提前到周五休市）",
+    date(2026, 9, 7): "劳动节", date(2026, 11, 26): "感恩节", date(2026, 12, 25): "圣诞节",
+    date(2027, 1, 1): "元旦", date(2027, 1, 18): "马丁·路德·金纪念日", date(2027, 2, 15): "总统日", date(2027, 3, 26): "耶稣受难日",
+    date(2027, 5, 31): "阵亡将士纪念日", date(2027, 6, 18): "六月节（6/19 周六，提前到周五休市）", date(2027, 7, 5): "独立日（7/4 周日，顺延到周一休市）",
+    date(2027, 9, 6): "劳动节", date(2027, 11, 25): "感恩节", date(2027, 12, 24): "圣诞节（12/25 周六，提前到周五休市）",
+    date(2028, 1, 17): "马丁·路德·金纪念日", date(2028, 2, 21): "总统日", date(2028, 4, 14): "耶稣受难日", date(2028, 5, 29): "阵亡将士纪念日",
+    date(2028, 6, 19): "六月节", date(2028, 7, 4): "独立日", date(2028, 9, 4): "劳动节", date(2028, 11, 23): "感恩节", date(2028, 12, 25): "圣诞节",
+}
+NYSE_EARLY_CLOSE = {                                    # 13:00 ET 收盘（期权 13:15）
+    date(2026, 11, 27): "感恩节次日", date(2026, 12, 24): "平安夜", date(2027, 11, 26): "感恩节次日",
+    date(2028, 7, 3): "独立日前一天", date(2028, 11, 24): "感恩节次日",
+}
+CAL_LAST_DAY = date(2028, 12, 31)                       # 日历表覆盖到这一天
+EARLY_CLOSE_END = dtime(13, 5)                          # 提前收盘日：13:00 收盘，再留 5 分钟收尾
+EARLY_CLOSE_DIGEST = dtime(12, 55)                      # …收盘摘要在收盘前 5 分钟发（普通日是 15:55）
+
+
+def is_trading_day(d: date, guard: bool = True) -> bool:
+    """周末不是；guard=True 时 NYSE 休市日也不是。"""
+    return d.weekday() < 5 and not (guard and d in NYSE_HOLIDAYS)
+
+
+def next_trading_day(d: date, guard: bool = True) -> date:
+    n = d + timedelta(days=1)
+    while not is_trading_day(n, guard):
+        n += timedelta(days=1)
+    return n
+
+
+def trading_dte(expiry: date, today: date, guard: bool = True):
+    """到期日距今天"几个交易日"：当天到期 = 0；下一个交易日到期 = 1（周五 → 下周一也是 1）；到期日早于今天 = None。
+    （期权术语里的 DTE 是日历天数；这里按交易日数，是因为周五的"下一个到期日"是周一，不该被当成 3 天后。）"""
+    if expiry < today:
+        return None
+    if expiry == today:
+        return 0
+    if (expiry - today).days > 30:                      # 远期：只要比任何门槛都大就行，不必精确
+        return (expiry - today).days
+    n, d = 0, today
+    while d < expiry:
+        d += timedelta(days=1)
+        if is_trading_day(d, guard):
+            n += 1
+    return max(n, 1)                                    # 到期日在今天之后就至少是 1（哪怕到期日自己落在日历表的休市日上），绝不和"当天到期 = 0"混淆
+
+
+def session_close_time(d: date, cfg: Cfg) -> dtime:
+    """当天监控时段的结束时间：普通日 = WINDOW_END（默认 16:00）；提前收盘日（NYSE 13:00 收盘）= 13:05。"""
+    end = parse_hhmm(cfg.win_end)
+    if cfg.cal_guard and d in NYSE_EARLY_CLOSE:
+        return min(end, EARLY_CLOSE_END)
+    return end
+
+
+def digest_time(d: date, cfg: Cfg) -> dtime:
+    """收盘摘要的时间：普通日 = CLOSE_DIGEST_AT（默认 15:55）；提前收盘日 = 12:55。"""
+    at = parse_hhmm(cfg.close_digest_at)
+    if cfg.cal_guard and d in NYSE_EARLY_CLOSE:
+        return min(at, EARLY_CLOSE_DIGEST)
+    return at
+
+
+def is_table_holiday(d: date, cfg: Cfg) -> bool:
+    """日历表认定这一天休市（工作日、在表里、CALENDAR_GUARD 打开、且没有被"行情核对"推翻）。"""
+    return cfg.cal_guard and d.weekday() < 5 and d in NYSE_HOLIDAYS and d not in cfg.cal_override
+
+
 def in_window(now: datetime, cfg: Cfg) -> bool:
     t = now.astimezone(ET)
     if t.weekday() >= 5:
         return False
-    return parse_hhmm(cfg.win_start) <= t.time() < parse_hhmm(cfg.win_end)
+    d = t.date()
+    if is_table_holiday(d, cfg):
+        return False
+    return parse_hhmm(cfg.win_start) <= t.time() < session_close_time(d, cfg)
 
 
 def in_preopen(now: datetime, cfg: Cfg) -> bool:
-    """盘前简报时段：工作日 BRIEF_FROM（默认 09:15）到开盘之间。"""
+    """盘前简报时段：工作日 BRIEF_FROM（默认 09:15）到开盘之间（休市日没有）。"""
     t = now.astimezone(ET)
     if t.weekday() >= 5:
+        return False
+    if is_table_holiday(t.date(), cfg):
         return False
     return parse_hhmm(cfg.brief_from) <= t.time() < parse_hhmm(cfg.win_start)
 
@@ -788,7 +921,9 @@ def mix_text(mix: dict, keys=None) -> str:
     return "｜".join(parts)
 
 
-def parse_flow(raw, today: date):
+def parse_flow(raw, today: date, guard: bool = True):
+    """flow-alerts → 逐笔列表。dte = 日历天数（旧口径，回测与旧逻辑用）；tdte = 到期日距今的"交易日数"（巨额单 / 资金块用，
+    guard=True 时休市日不算交易日：周五的下一个到期日是下周一 = 1，不是 3）。"""
     d = unwrap(raw)
     if isinstance(d, dict):
         d = d.get("data", [])
@@ -816,9 +951,12 @@ def parse_flow(raw, today: date):
                     yy, mm, dd = m.group(2)[:2], m.group(2)[2:4], m.group(2)[4:6]
                     expiry = f"20{yy}-{mm}-{dd}"
         dte = None
+        tdte = None
         if expiry:
             try:
-                dte = (date.fromisoformat(str(expiry)[:10]) - today).days
+                ed = date.fromisoformat(str(expiry)[:10])
+                dte = (ed - today).days
+                tdte = trading_dte(ed, today, guard)
             except ValueError:
                 dte = None
         prem = num(r.get("total_premium"))
@@ -827,7 +965,7 @@ def parse_flow(raw, today: date):
         sign, side = flow_sign(typ, prem, ask, bid)
         key = f"{chain or (typ, strike, expiry)}|{iso(t)}|{int(prem or 0)}|{r.get('alert_rule')}"
         out.append({"key": key, "t": iso(t), "tdt": t, "sign": sign, "side": side, "prem": prem or 0.0,
-                    "type": typ, "strike": strike, "dte": dte, "rule": r.get("alert_rule"),
+                    "type": typ, "strike": strike, "dte": dte, "tdte": tdte, "rule": r.get("alert_rule"),
                     "iv": num(r.get("iv")), "delta": num(r.get("delta")), "gamma": num(r.get("gamma")),
                     "vega": num(r.get("vega")), "chain": chain, "sweep": bool(r.get("has_sweep")),
                     "size": num(r.get("total_size")),
@@ -838,41 +976,77 @@ def parse_flow(raw, today: date):
     return out
 
 
+def _x_row(r: dict, top_date: str, today: date):
+    """flow-per-expiry 的一行 → {"ok": 数据日期就是今天, "date", "expiry", "ca"(买Call), "cb"(卖Call), "pa"(买Put), "pb"(卖Put), "cv", "pv"}；
+    读不出买方权利金（ask 侧）时返回 None。"""
+    exp = str(r.get("expiry") or "")[:10]
+    row_date = str(r.get("date") or "")[:10] or top_date
+
+    def g(*keys):
+        for k in keys:
+            v = num(r.get(k))
+            if v is not None:
+                return v
+        return None
+
+    ca = g("call_premium_ask_side", "call_ask_side_premium", "call_premium_ask")
+    pa = g("put_premium_ask_side", "put_ask_side_premium", "put_premium_ask")
+    if ca is None and pa is None:
+        return None
+    # 数据日期不是今天（或读不出日期）就不当作"今天的汇总"：宁可退回过渡口径，也不把昨天的数字当成今天的
+    return {"ok": bool(row_date) and row_date == today.isoformat(), "date": row_date or None, "expiry": exp,
+            "ca": ca or 0.0, "pa": pa or 0.0,
+            "cb": g("call_premium_bid_side", "call_bid_side_premium", "call_premium_bid") or 0.0,
+            "pb": g("put_premium_bid_side", "put_bid_side_premium", "put_premium_bid") or 0.0,
+            "cv": g("call_premium") or 0.0, "pv": g("put_premium") or 0.0}
+
+
+def _x_rows(raw) -> list:
+    d = unwrap(raw)
+    if isinstance(d, dict):
+        d = d.get("data", [])
+    return [r for r in d if isinstance(r, dict)] if isinstance(d, list) else []
+
+
 def parse_flow_expiry(raw, today: date):
     """flow-per-expiry：每个到期日"最近交易日"的 call/put 权利金（ask 侧=买方主动成交，bid 侧=卖方主动成交）。取"当天到期（0DTE）"那一行。
     返回 {"ok": 数据日期就是今天, "date", "expiry", "ca"(买Call), "cb"(卖Call), "pa"(买Put), "pb"(卖Put), "cv", "pv"}；没有当天到期的行返回 None。"""
     top_date = str(raw.get("date") or "")[:10] if isinstance(raw, dict) else ""
-    d = unwrap(raw)
-    if isinstance(d, dict):
-        d = d.get("data", [])
-    if not isinstance(d, list):
-        return None
-    for r in d:
-        if not isinstance(r, dict):
+    for r in _x_rows(raw):
+        if str(r.get("expiry") or "")[:10] != today.isoformat():
             continue
-        exp = str(r.get("expiry") or "")[:10]
-        if exp != today.isoformat():
-            continue
-        row_date = str(r.get("date") or "")[:10] or top_date
-
-        def g(*keys):
-            for k in keys:
-                v = num(r.get(k))
-                if v is not None:
-                    return v
-            return None
-
-        ca = g("call_premium_ask_side", "call_ask_side_premium", "call_premium_ask")
-        pa = g("put_premium_ask_side", "put_ask_side_premium", "put_premium_ask")
-        if ca is None and pa is None:
-            return None
-        # 数据日期不是今天（或读不出日期）就不当作"今天的汇总"：宁可退回过渡口径，也不把昨天的数字当成今天的
-        return {"ok": bool(row_date) and row_date == today.isoformat(), "date": row_date or None, "expiry": exp,
-                "ca": ca or 0.0, "pa": pa or 0.0,
-                "cb": g("call_premium_bid_side", "call_bid_side_premium", "call_premium_bid") or 0.0,
-                "pb": g("put_premium_bid_side", "put_bid_side_premium", "put_premium_bid") or 0.0,
-                "cv": g("call_premium") or 0.0, "pv": g("put_premium") or 0.0}
+        return _x_row(r, top_date, today)
     return None
+
+
+def parse_flow_expiry_window(raw, today: date, max_tdte: int, guard: bool = True):
+    """窗口版：把到期日距今 0…max_tdte 个交易日的几行加总（0DTE + 下一个交易日到期 …）。max_tdte<=0 时与 parse_flow_expiry 完全相同。
+    以"当天到期"那一行为准（读不到它就返回 None，资金块退回过渡口径，和旧版一致）；其它到期日的行只有"数据日期也是今天"才计入，
+    不会把上一个交易日的数字当成今天的。多返回 "expiries"（实际计入的到期日，按先后排序）。"""
+    base = parse_flow_expiry(raw, today)
+    if base is None or max_tdte <= 0:
+        return base
+    top_date = str(raw.get("date") or "")[:10] if isinstance(raw, dict) else ""
+    tot = dict(base)
+    used = [base["expiry"]]
+    for r in _x_rows(raw):
+        exp = str(r.get("expiry") or "")[:10]
+        if not exp or exp == base["expiry"]:
+            continue
+        try:
+            td = trading_dte(date.fromisoformat(exp), today, guard)
+        except ValueError:
+            continue
+        if td is None or td < 1 or td > max_tdte:
+            continue
+        row = _x_row(r, top_date, today)
+        if row is None or not row["ok"]:
+            continue
+        for k in ("ca", "cb", "pa", "pb", "cv", "pv"):
+            tot[k] += row[k]
+        used.append(exp)
+    tot["expiries"] = sorted(used)
+    return tot
 
 
 def parse_greek(raw):
@@ -1071,6 +1245,8 @@ def new_state(date_str: str) -> dict:
         "pre": [],          # 当天的预备：[{t, d, px, thr, mv, res: None | {t, lead}}]
         "shadow": {"log": [], "last": {}},   # 当天影子记录：log = [{t, f, d, px}]；last = 各靠近位置最近一次记录的时间（冷却用）
         "shadow_cum": {"days": []},          # 【跨日保留】每天的影子记录统计（最近 60 个交易日）
+        # ---- 第四批·阶段 2 ----
+        "b2": None,         # 当天 10:00 简报：{"day", "tried", "data": 取到的数据, "sent": 是否已发, "lean": {"d": up|down|range, "p": [多, 空, 震荡]}}
     }
 
 
@@ -1096,9 +1272,9 @@ def save_state(path: str, st: dict) -> None:
 # 提醒复盘（收盘摘要用）：每条提醒按"提醒价"入场的现货收益
 # ----------------------------------------------------------------------------
 KIND_ICON = {"conf": "🔔", "conf_run": "🔁", "single": "⚡", "mega": "🐋", "fastmove": "💨", "invalid": "↩", "weak": "↩",
-             "pre": "👀", "countdown": "⏰", "brief": "🌅"}
+             "pre": "👀", "countdown": "⏰", "brief": "🌅", "brief2": "🗞", "brief2s": "🌅"}
 KIND_NAME = {"conf": "共振", "conf_run": "共振延续", "single": "结构", "mega": "巨额单", "fastmove": "快速异动", "invalid": "失效", "weak": "转弱",
-             "pre": "预备", "countdown": "倒计时", "brief": "盘前简报"}
+             "pre": "预备", "countdown": "倒计时", "brief": "盘前简报", "brief2": "10:00简报", "brief2s": "10:00简报摘要"}
 
 
 def alert_scorecard(alerts, day_px, horizons=(15, 30, 60)):
@@ -1248,7 +1424,8 @@ def short_speaker(name: str) -> str:
 
 def range_from_bars(uw, cfg: Cfg, day: date, sleep=time.sleep):
     """某个交易日常规时段（9:30–16:00）的振幅和收盘价，用 UW 的 1 分钟线算。
-    返回 (记录或 None, 状态)：ok / empty（该日没有数据，多半休市）/ error（接口出错或数据不全，不用）。"""
+    返回 (记录或 None, 状态)：ok / empty（该日没有数据，多半休市）/ error（接口出错或数据不全，不用）。
+    RANGE_OFFICIAL 打开时，fetch_spy_bars 只留 UW 标成常规时段（market_time=r）的那些分钟：半日市 13:00 之后的盘后分钟不再算进去。"""
     bars, diag = fetch_spy_bars(uw, cfg, day, sleep=sleep)
     if len(bars) >= 150:                    # 半日市（13:00 收盘）约 210 根；明显偏少说明数据不全
         hi, lo = max(b["h"] for b in bars), min(b["l"] for b in bars)
@@ -1256,6 +1433,1484 @@ def range_from_bars(uw, cfg: Cfg, day: date, sleep=time.sleep):
     if bars or any(" HTTP " in x for x in diag):
         return None, "error"
     return None, "empty"
+
+
+def parse_daily_ranges(raw) -> dict:
+    """UW 日线（/ohlc/1d；每个交易日有 pr / r / po 三行）→ {日期: {"r": 常规时段最高-最低, "c": 常规时段收盘价}}，只用 market_time=r 的那一行。
+    这个收盘价是官方收盘价（含收盘集合竞价）：半日市（13:00 收盘）也对；和"最后一根 1 分钟线的收盘价"可能差几毛。
+    数据有明显问题的行（缺字段、最高 < 最低、收盘价在区间之外、振幅 ≥ 25%）直接丢掉；同一天出现多行 r，只用第一行。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return {}
+    out = {}
+    for r in rows:
+        if not isinstance(r, dict) or str(r.get("market_time") or "").lower() != "r":
+            continue
+        d = str(r.get("date") or "")[:10]
+        try:
+            d = date.fromisoformat(d).isoformat()
+        except ValueError:
+            st = parse_iso(r.get("start_time"))
+            if st is None:
+                continue
+            d = et_day(st.timestamp()).isoformat()
+        hi, lo, cl = num(r.get("high")), num(r.get("low")), num(r.get("close"))
+        if hi is None or lo is None or cl is None or lo <= 0 or hi < lo or not (lo - 0.01 <= cl <= hi + 0.01) or (hi - lo) / cl >= 0.25:
+            continue
+        out.setdefault(d, {"r": round(hi - lo, 2), "c": round(cl, 2)})
+    return out
+
+
+def fetch_daily_ranges(uw, cfg: Cfg, today: date):
+    """一次调用取最近约一个月的 SPY 日线 → (parse_daily_ranges 的结果, 说明)。取不到 / 解析不出就返回 ({}, 原因)，调用方退回 1 分钟线。"""
+    r = uw.get(f"/api/stock/{cfg.symbol}/ohlc/1d", {"end_date": today.isoformat(), "timeframe": "1M"}, retries=1)
+    if not r.ok:
+        return {}, f"HTTP {r.status} {(r.err or '')[:60]}".strip()
+    out = parse_daily_ranges(r.data)
+    return out, ("ok" if out else f"没有可用的日线（返回结构：{shape(r.data)[:100]}）")
+
+
+def regular_starts(raw):
+    """原始 K 线里 UW 标成常规时段（market_time=r）的分钟起点集合（epoch 秒）；没有任何一行带可识别的 market_time 时返回 None（调用方按钟点圈）。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return None
+    seen, out = False, set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        mt = str(r.get("market_time") or "").lower()
+        if mt not in ("pr", "r", "po"):
+            continue
+        seen = True
+        if mt == "r":
+            t = parse_iso(r.get("start_time") or r.get("timestamp") or r.get("time"))
+            if t is not None:
+                out.add(t.timestamp())
+    return out if seen else None
+
+
+# ----------------------------------------------------------------------------
+# 第四批·阶段 2：10:00 简报（A 版：规则生成，不调用大模型）+ 提醒情境标签
+# ----------------------------------------------------------------------------
+# 数据来源优先级（你 11/29 的决定）：UW → 公开源 → ETF 代理（标"代理"）→ "数据不可用"；绝不拿旧数据冒充实时，每个数据都带来源和数据时间。
+# 公开源（Yahoo / CNBC）能不能从 GitHub Actions 连通，没法在开发环境里验证：每个来源都带数值范围校验、失败只影响那一项；
+# Actions → Run workflow → mode 选 probe，会逐个来源报告能不能用。
+# ----------------------------------------------------------------------------
+B2_VOTERS_ASOF = "2026-11-18"                              # 美联储官网 FOMC 页面更新日期
+B2_VOTERS = ("warsh", "williams", "barr", "bowman", "cook", "jefferson", "powell", "waller", "hammack", "kashkari", "logan", "paulson")
+B2_VOTER_YEAR = 2026                                         # 名单对应的年份：之后的年份名单要更新（简报会提示）
+B2_MEGA = {"AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "GOOG", "META", "AVGO", "TSLA", "BRK.B", "JPM", "LLY", "V", "WMT", "ORCL", "XOM", "MA", "NFLX", "COST", "JNJ"}
+
+# 重要性星级规则（顺序匹配，先匹配先用）。(正则, 星数, 备注)：备注 "补" = 你的文档没列、我按同类补的（简报里会写"补"）。
+# 星级按固定规则给，不做"当日焦点上调 / 下调"（规则版判断不了市场当天在交易什么）。
+B2_STAR_RULES = [
+    (r"\badp\b", 3, ""),                                        # 必须排在"Employment Report"之前（ADP National Employment Report ≠ 非农）
+    (r"non-?farm|payrolls?|employment situation|^employment report|unemployment rate|(avg|average) hourly earnings", 5, ""),   # UW 把非农拆成几行：Employment Report / Unemployment Rate / Avg Hourly Earnings
+    (r"\bcpi\b|consumer price", 5, ""),
+    (r"fomc.*(rate|decision|statement)|interest rate decision|press conference|median fed funds|dot plot|summary of economic projections", 5, ""),
+    (r"\bminutes\b", 4, "补"),
+    (r"\bpce\b|personal (income|consumption|spending)", 4, ""),
+    (r"chicago (business|pmi)|chicago pmi", 2, "补"),           # 芝加哥 PMI 是地区调查，不是 ISM 全国数据；必须排在 ISM 之前（名称里带 "ISM-Chicago"）
+    (r"s&p global|markit|^us (manufacturing|services|composite) pmi", 2, ""),   # UW 把 S&P Global PMI 写成 "US Manufacturing PMI" / "US Services PMI"；必须排在 ISM 之前
+    (r"\bism\b|institute for supply", 4, ""),
+    (r"retail sales", 4, ""),
+    (r"\bgdp\b|gross domestic", 4, ""),
+    (r"(10|30)[- ]?(year|yr)\b.*(auction|note|bond)|auction.*\b(10|30)[- ]?(year|yr)\b", 4, ""),
+    (r"jobless claims|unemployment claims|initial claims", 3, ""),
+    (r"\bppi\b|producer price", 3, ""),
+    (r"jolts|job openings", 3, ""),
+    (r"consumer (confidence|sentiment)|michigan|umich", 3, ""),
+    (r"construction spending|factory orders", 2, ""),
+    (r"durable goods|beige book", 3, "补"),
+    (r"\b(2|3|5|7)[- ]?(year|yr)\b.*(auction|note)", 3, "补"),
+    (r"natural gas|crude oil|\beia\b|gasoline|distillate|inventor", 1, ""),
+    (r"\b(4|6|8|13|17|26|52)[- ]?week\b|bill auction|t-bill", 1, ""),
+]
+B2_STAR_DEFAULT = (1, "默认")
+
+# 10:00→收盘 的基准概率：65 个交易日（2026-08-03～2026-11-20）的 SPY 1 分钟线，收盘（15:59 那根的收盘价）相对 10:00 价格：
+# ≥ +0.15% 算"偏多日"，≤ −0.15% 算"偏空日"，其间算"震荡日"。注意：这段时间 SPY 从约 753 跌到约 691，样本偏向下、也只有 65 天——只是参照物，不是规律。
+B2_BASE = {"n": 65, "start": "2026-08-03", "end": "2026-11-20", "thr": 0.15, "up": 20, "down": 23, "range": 22}
+
+# 三条"物理定律"的实测强度：同一份 65 个交易日 SPY 1 分钟线（25,285 个 1 分钟收益）。
+B2_LAWS = {"n": 25285, "kurt": 22.5, "p4": 0.74, "p4_normal": 0.0063, "x4": 117,         # 样本：1 分钟涨跌个数；幂律尾部：峰度 / 单分钟涨跌 >4σ 的占比 vs 正态预期
+           "acf1": 0.32, "acf30": 0.27, "acf60": 0.22, "acf_day": 0.32,                    # 波动聚集：去掉日内节奏后 |1分钟涨跌| 的自相关 / 日振幅滞后 1 天
+           "u_open": 1.79, "u_open_vol": 2.15, "u_late": 0.94, "u_late_vol": 1.39,        # 日内 U 型：开盘半小时 / 14:30–15:30 相对午盘（11:30–14:00）的 |1分钟涨跌| 和成交量倍数
+           "r30_t1": 0.26, "r30_t2": 0.35, "rest": (0.69, 0.75, 1.20), "r30_corr": 0.54}   # 开盘30分钟振幅（占开盘价 %）的三分位；三档对应的"10:00→收盘 最高-最低差"平均（%）；两者的相关系数（95% 区间约 0.34–0.69）
+
+B2_WINDOWS = ((dtime(9, 30), dtime(10, 45), "早盘黄金窗口"), (dtime(10, 45), dtime(11, 30), "早盘后段"), (dtime(11, 30), dtime(13, 30), "午盘低效区"),
+              (dtime(13, 30), dtime(14, 30), "午后过渡"), (dtime(14, 30), dtime(15, 50), "尾盘窗口"), (dtime(15, 50), dtime(16, 0), "收盘前"))
+
+
+def b2_window(t: dtime, early: bool = False) -> str:
+    """时间窗口标签（你文档里的"黄金窗口 / 垃圾时间"，经验法则）：返回 "早盘黄金窗口 09:30–10:45" 这样的文字；开盘前 / 收盘后返回空串。
+    提前收盘日（13:00 收盘）：11:30 之后一律叫"午盘（半日市）"。"""
+    if early and t >= dtime(11, 30):
+        return "午盘（半日市）" if t < dtime(13, 0) else ""
+    for a, b, nm in B2_WINDOWS:
+        if a <= t < b:
+            return f"{nm} {a:%H:%M}–{b:%H:%M}"
+    return ""
+
+
+def b2_stars(n: int) -> str:
+    return "★" * max(1, min(5, int(n)))
+
+
+_TESTIFY_WORDS = re.compile(r"\b(testif(y|ies|ied|ying)|testimony|hearing)\b", re.I)
+
+
+def b2_is_speaker(ev: dict) -> bool:
+    """简报里的"官员讲话"：cal_is_speaker + 美联储官员作证 / 听证（UW 2026-11-30 实测："Federal Reserve Vice Chairman Michelle Bowman testifies to U.S House committee"，类型是 report）。
+    只用于第四批·阶段 2 的简报 / 情境标签，不改前面几批的盘前简报和倒计时。"""
+    nm = ev.get("name") or ""
+    return cal_is_speaker(ev) or bool(_FED_WORDS.search(nm) and _TESTIFY_WORDS.search(nm))
+
+
+def b2_numfmt(v):
+    """日历里的预期 / 前值：纯数字且很大时换成 K / M / B（"7500000" → "7.5M"，"165000" → "165K"，"-404000000000" → "-404B"）；带 % 或小数字的原样。"""
+    if v is None:
+        return None
+    t = str(v).strip().replace(",", "")
+    if not re.fullmatch(r"-?\d+(\.\d+)?", t):
+        return str(v)
+    x = float(t)
+    a = abs(x)
+    for lim, div, suf in ((1e12, 1e12, "T"), (1e9, 1e9, "B"), (1e6, 1e6, "M"), (1e4, 1e3, "K")):
+        if a >= lim:
+            return f"{x / div:.2f}".rstrip("0").rstrip(".") + suf          # 最多 2 位小数："7670000" → "7.67M"，"7500000" → "7.5M"，"165000" → "165K"
+    return str(v)
+
+
+def b2_speaker_stars(name: str):
+    """美联储官员讲话的星级：主席 ★★★★；有投票权（2026 年名单）★★★；其他 ★★。返回 (星数, 备注)。"""
+    nm = (name or "").lower()
+    if re.search(r"\bwarsh\b", nm) or (re.search(r"\bchair(man|woman|person)?\b", nm) and not re.search(r"vice[ -]?chair", nm)):
+        return 4, "主席"                                            # Warsh = 现任主席（2026-05-22 起）；"Vice Chair"（副主席）不算主席
+    if any(re.search(rf"\b{v}\b", nm) for v in B2_VOTERS):
+        return 3, "有投票权"
+    return 2, "无投票权/未识别"
+
+
+def b2_event_stars(ev: dict):
+    """日历事件 → (星数, 备注)。官员讲话按名单；其余按 B2_STAR_RULES；没命中的按 ★（备注"默认"）。"""
+    nm = (ev.get("name") or "").lower()
+    if b2_is_speaker(ev) and not re.search(r"press conference", nm):
+        return b2_speaker_stars(ev.get("name") or "")
+    for pat, n, note in B2_STAR_RULES:
+        if re.search(pat, nm):
+            return n, note
+    if ev.get("type") == "fomc":
+        return 5, ""
+    return B2_STAR_DEFAULT
+
+
+def parse_bars_ext(raw) -> list:
+    """UW K 线（5 分钟）→ [{t: 开始 epoch 秒, e: 结束 epoch 秒, o, h, l, c, v, mt: pr/r/po}]，按时间升序、去重。
+    market_time 字段缺失时按 ET 时间推断（04:00–09:30 盘前 / 09:30–16:00 常规 / 之后盘后）。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return []
+    out = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        st = parse_iso(r.get("start_time"))
+        if st is None:
+            continue
+        o, h, l, c = (num(r.get(k)) for k in ("open", "high", "low", "close"))
+        if c is None and o is None:
+            continue
+        o = c if o is None else o
+        c = o if c is None else c
+        h = max(o, c) if h is None else h
+        l = min(o, c) if l is None else l
+        en = parse_iso(r.get("end_time"))
+        mt = str(r.get("market_time") or "").lower()
+        if mt not in ("pr", "r", "po"):
+            tt = st.astimezone(ET).time()
+            mt = "pr" if tt < dtime(9, 30) else ("r" if tt < dtime(16, 0) else "po")
+        out[st.timestamp()] = {"t": st.timestamp(), "e": (en.timestamp() if en else st.timestamp() + 300.0), "o": o, "h": h, "l": l, "c": c,
+                               "v": num(r.get("volume")) or 0.0, "mt": mt}
+    return [out[k] for k in sorted(out)]
+
+
+def b2_bar_summary(bars: list, day: date, now_ts: float):
+    """今天的 5 分钟线 → 摘要（没有常规时段数据返回 None）：
+    pre（盘前最后一根的收盘价 / 结束时间）、open（09:30 那根的开盘价）、last / last_t（最新一根的收盘价 / min(结束时间, 取数时间)）、
+    vwap（常规时段典型价 × 成交量加权）、orb_hi / orb_lo（09:30–10:00 开盘区间，至少 4 根才算）、hi / lo（常规时段最高 / 最低）。"""
+    today = [b for b in bars if et_day(b["t"]) == day]
+    reg = [b for b in today if b["mt"] == "r"]
+    pre = [b for b in today if b["mt"] == "pr"]
+    if not reg:
+        return None
+    out = {"open": reg[0]["o"], "open_t": reg[0]["t"], "last": reg[-1]["c"], "last_t": min(reg[-1]["e"], now_ts),
+           "hi": max(b["h"] for b in reg), "lo": min(b["l"] for b in reg), "n": len(reg),
+           "pre": pre[-1]["c"] if pre else None, "pre_t": pre[-1]["e"] if pre else None, "vwap": None, "orb_hi": None, "orb_lo": None,
+           "prev": None, "prev_d": None}
+    older = sorted({et_day(b["t"]) for b in bars if b["mt"] == "r" and et_day(b["t"]) < day})
+    if older and (day - older[-1]).days <= 5:                       # 返回的数据里带着前一个交易日：取它最后一根常规时段 K 线的收盘价当"前收"
+        pb = [b for b in bars if b["mt"] == "r" and et_day(b["t"]) == older[-1]]
+        out["prev"], out["prev_d"] = pb[-1]["c"], older[-1].isoformat()
+    vol = sum(b["v"] for b in reg)
+    if vol > 0:
+        out["vwap"] = sum(((b["h"] + b["l"] + b["c"]) / 3.0) * b["v"] for b in reg) / vol
+    t0 = datetime.combine(day, dtime(9, 30), tzinfo=ET).timestamp()
+    orb = [b for b in reg if t0 <= b["t"] < t0 + 1800]
+    if len(orb) >= 4:
+        out["orb_hi"], out["orb_lo"] = max(b["h"] for b in orb), min(b["l"] for b in orb)
+    return out
+
+
+def parse_oi_per_strike(raw) -> list:
+    """/api/stock/{ticker}/oi-per-strike → [{k: 行权价, c: Call OI, p: Put OI}]（全到期合计，不分到期日）。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        k, c, p = num(r.get("strike")), num(r.get("call_oi")), num(r.get("put_oi"))
+        if k is None or (c is None and p is None):
+            continue
+        out.append({"k": k, "c": c or 0.0, "p": p or 0.0})
+    return out
+
+
+def oi_summary(rows: list, spot, window_pct: float = 6.0):
+    """现价 ±window_pct% 内：合计 OI 最大的行权价、Call OI 最大的行权价、Put OI 最大的行权价。没有数据返回 None。"""
+    if not rows or not spot:
+        return None
+    near = [r for r in rows if abs(r["k"] / spot - 1.0) * 100.0 <= window_pct]
+    if not near:
+        return None
+    tot = max(near, key=lambda r: r["c"] + r["p"])
+    cal = max(near, key=lambda r: r["c"])
+    put = max(near, key=lambda r: r["p"])
+    return {"tot": [tot["k"], tot["c"], tot["p"]], "call": [cal["k"], cal["c"]], "put": [put["k"], put["p"]], "n": len(near)}
+
+
+def parse_term_structure(raw) -> list:
+    """/api/stock/{ticker}/volatility/term-structure → [{x: 到期日, dte, em: 预期波动（美元）, emp: 预期波动占现价的比例（小数）, iv}]，按 dte 升序。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        dte = num(r.get("dte"))
+        if dte is None:
+            continue
+        out.append({"x": str(r.get("expiry") or "")[:10], "dte": int(dte), "em": num(r.get("implied_move")), "emp": num(r.get("implied_move_perc")),
+                    "iv": num(r.get("volatility"))})
+    out.sort(key=lambda r: r["dte"])
+    return out
+
+
+def b2_expected_move(rows: list, spot, today_s: str):
+    """取"今天到期"（dte=0 / 到期日=今天）那一行：{em, emp, iv, x}；没有今天到期的就返回 None（不拿别的到期日冒充"今天"）。
+    预期波动幅度要合理（占现价 0.05%–8%），否则视为数据异常。"""
+    for r in rows:
+        if r["dte"] == 0 or r["x"] == today_s:
+            em, emp = r["em"], r["emp"]
+            if (emp is None or emp <= 0) and em and spot:
+                emp = em / spot
+            if (em is None or em <= 0) and emp and spot:
+                em = emp * spot
+            if em and emp and 0.0005 <= emp <= 0.08:
+                return {"em": em, "emp": emp, "iv": r["iv"], "x": r["x"]}
+            return None
+    return None
+
+
+def parse_market_tide(raw) -> list:
+    """/api/market/market-tide（全市场期权，不是 SPY 一只）→ [{t: epoch 秒, ncp, npp, vol}]，按时间升序。
+    字段（UW 文档 + 2026-11-30 实测）：timestamp（该 tick 的开始时间，带时区）、net_call_premium＝ask 侧 Call 权利金 − bid 侧 Call 权利金、
+    net_put_premium＝ask 侧 Put 权利金 − bid 侧 Put 权利金（都是字符串）、net_volume（整数）。
+    注意：这三个数是"当天从头累计"的曲线（实测 07:30→14:05 平滑漂移，不是每 5 分钟的增量），所以不能把各点相加——见 b2_tide_summary。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return []
+    out = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        t = parse_iso(r.get("timestamp") or r.get("tape_time"))
+        ncp, npp = num(r.get("net_call_premium")), num(r.get("net_put_premium"))
+        if t is None or ncp is None or npp is None:
+            continue
+        out[t.timestamp()] = {"t": t.timestamp(), "ncp": ncp, "npp": npp, "vol": num(r.get("net_volume")) or 0.0}
+    return [out[k] for k in sorted(out)]
+
+
+def b2_tide_summary(ticks: list, day: date, now_ts: float):
+    """今天开盘以来的 Market Tide："最新一点" − "开盘前最后一点"（UW 给的是当天累计曲线，不能把各点相加——2026-11-30 实测累计 Call净 +1.48 亿，
+    若误当增量去加会得到 60 亿，放大约 40 倍）。没有开盘前的点就当开盘基线为 0。
+    返回 {"ncp": 开盘以来 Call 净增量, "npp": 开盘以来 Put 净增量, "tilt": 倾向, "last_t": 最新点的时间, "n": 开盘后的点数, "cum": (当天累计 Call净, Put净)}。
+    倾向 = (Call净 − Put净) / (|Call净| + |Put净|)，−1～+1：UW 的口径里"偏多"= ask 侧 Call + bid 侧 Put 增加（Call净上升、Put净下降），所以偏多净额 = Call净 − Put净；
+    Call、Put 同向变化时分子互相抵消，倾向会小于 1。没有用历史数据验证过它和之后涨跌的关系。"""
+    t0 = datetime.combine(day, dtime(9, 30), tzinfo=ET).timestamp()
+    xs = [x for x in ticks if x["t"] <= now_ts + 60]
+    post = [x for x in xs if x["t"] >= t0]
+    if len(post) < 3:
+        return None
+    pre = [x for x in xs if x["t"] < t0]
+    b_c, b_p = (pre[-1]["ncp"], pre[-1]["npp"]) if pre else (0.0, 0.0)
+    last = post[-1]
+    ncp, npp = last["ncp"] - b_c, last["npp"] - b_p
+    den = abs(ncp) + abs(npp)
+    return {"ncp": ncp, "npp": npp, "tilt": ((ncp - npp) / den) if den > 0 else 0.0, "last_t": last["t"], "n": len(post), "cum": (last["ncp"], last["npp"])}
+
+
+def parse_premarket_earnings(raw, max_n: int = 6):
+    """/api/earnings/premarket|afterhours → ({"top": [{sym, name, cap, eps, act, em, mega}]（大权重股在前、再按市值从大到小，最多 max_n 家，只留标普500成分股或大权重股）, "total": 总家数, "more": 没列出的家数})。
+    字段（2026-11-30 实测）：symbol、full_name、marketcap（字符串，美元）、is_s_p_500、street_mean_est（预期 EPS）、actual_eps（实际 EPS，公布后 UW 才更新，常为 null）、
+    expected_move_perc（小数，0.106 = ±10.6%）、report_time（premarket / postmarket）。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return None
+    allr, keep = 0, []
+    for r in rows:
+        if not isinstance(r, dict) or not r.get("symbol"):
+            continue
+        allr += 1
+        sym = str(r["symbol"]).upper()
+        mega = sym in B2_MEGA
+        if not (mega or r.get("is_s_p_500") is True):
+            continue
+        em = num(r.get("expected_move_perc"))
+        keep.append({"sym": sym, "name": str(r.get("full_name") or "")[:28], "cap": num(r.get("marketcap")) or 0.0, "eps": num(r.get("street_mean_est")),
+                     "act": num(r.get("actual_eps")), "em": (em * 100.0 if em is not None and em < 1.0 else em), "mega": mega})
+    keep.sort(key=lambda x: (-int(x["mega"]), -x["cap"]))
+    return {"top": keep[:max_n], "total": allr, "more": max(0, len(keep) - max_n)}
+
+
+# 新闻过滤（2026-11-30 用 UW 真实数据看过）：is_major 标记很宽松（汽车新闻稿、超市合作的新闻稿都会被标成"重大"），
+# 所以再按来源剔除新闻稿通道（PR Newswire / GlobeNewswire / Business Wire 等）和加密货币媒体，剩下的按"宏观关键词 / 大权重股"排序。这是近似，可能漏掉重要新闻。
+_NEWS_DENY_SRC = re.compile(r"newswire|globenewswire|business ?wire|accesswire|newsfile|einpresswire|prweb|marketwired|decrypt|blockchain news|coindesk|cointelegraph|the block", re.I)
+_NEWS_MACRO = re.compile(r"\b(fed|fomc|powell|warsh|treasury|yields?|tariffs?|sanctions?|iran|israel|ukraine|zelensky|russia|china|taiwan|oil|opec|inflation|cpi|ppi|pce|jobs|payrolls?|gdp|recession|"
+                         r"shutdown|debt ceiling|rate (cut|hike)s?|reverse repo|repo|srf|default|downgrade|export controls?|trump|congress|testimony|testif\w+)\b", re.I)
+_NEWS_MEGA_NAMES = re.compile(r"\b(nvidia|apple|microsoft|amazon|alphabet|google|meta platforms|tesla|broadcom|jpmorgan|berkshire|netflix|oracle)\b", re.I)
+
+
+def headlines_oldest(raw):
+    """/api/news/headlines 返回的所有条目里最早的一条的时间（epoch 秒）——接口只给最新的几十条，用来告诉你这份新闻覆盖到几点。没有数据返回 None。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return None
+    ts = [t.timestamp() for t in (parse_iso(r.get("created_at")) for r in rows if isinstance(r, dict)) if t is not None]
+    return min(ts) if ts else None
+
+
+def parse_headlines(raw, now: datetime, hours: float = 16.0, max_n: int = 5) -> list:
+    """/api/news/headlines → 最近 hours 小时内、UW 标为重大（is_major）、且不是新闻稿 / 加密货币来源的标题，去重；
+    只留"宏观关键词 / 大权重股相关 / Tradex 宏观快讯"（个股杂讯不进简报），按（宏观关键词 +2、大权重股 +2、Tradex / Investors.com +1）排序取前 max_n 条，
+    再按时间从新到旧排：[{t, src, text, tickers, score}]。"""
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if not isinstance(rows, list):
+        return []
+    cut = now.timestamp() - hours * 3600.0
+    items, seen = [], set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        t, text = parse_iso(r.get("created_at")), _html.unescape(str(r.get("headline") or "")).strip()
+        src = str(r.get("source") or "")
+        if t is None or not text or t.timestamp() < cut or t.timestamp() > now.timestamp() + 300 or r.get("is_major") is not True or _NEWS_DENY_SRC.search(src):
+            continue
+        key = re.sub(r"\W+", "", text.lower())[:48]
+        if key in seen:
+            continue
+        seen.add(key)
+        tk = [str(x) for x in r["tickers"]] if isinstance(r.get("tickers"), list) else []
+        macro, mega = bool(_NEWS_MACRO.search(text)), bool(any(x.upper() in B2_MEGA for x in tk) or _NEWS_MEGA_NAMES.search(text))
+        if not (macro or mega or src.lower() == "tradex"):         # 只留：宏观关键词 / 大权重股相关 / Tradex 宏观快讯；其余（个股杂讯）不进简报
+            continue
+        score = (2 if macro else 0) + (2 if mega else 0) + (1 if src.lower() in ("tradex", "investors.com") else 0)
+        items.append({"t": t.timestamp(), "src": src[:16], "text": text[:110], "tickers": tk[:3], "score": score})
+    items.sort(key=lambda x: (-x["score"], -x["t"]))
+    items = items[:max_n]
+    items.sort(key=lambda x: -x["t"])
+    return items
+
+
+# ---- 公开行情源（Yahoo / CNBC）：只用来补 UW 没有的 VIX / 美债 / 美元 / 原油 / ES / 亚欧指数 ----
+# (key, 名称, 单位, 合理范围, Yahoo 代码, CNBC 代码, UW 代理品种)
+B2_PUB = (
+    ("VIX", "VIX", "pt", (5.0, 120.0), "^VIX", ".VIX", "VIXY"),
+    ("US10Y", "美债10Y", "yield", (0.3, 15.0), "^TNX", "US10Y", "IEF"),
+    ("DXY", "美元指数", "pt", (60.0, 160.0), "DX-Y.NYB", ".DXY", "UUP"),
+    ("WTI", "WTI原油", "px", (10.0, 250.0), "CL=F", "@CL.1", "USO"),
+    ("ES", "ES期货", "pt", (1000.0, 30000.0), "ES=F", "@ES.1", None),
+    ("N225", "日经", "pt", (5000.0, 100000.0), "^N225", ".N225", None),
+    ("HSI", "恒生", "pt", (3000.0, 60000.0), "^HSI", ".HSI", None),
+    ("SSEC", "上证", "pt", (500.0, 10000.0), "000001.SS", ".SSEC", None),
+    ("DAX", "DAX", "pt", (2000.0, 60000.0), "^GDAXI", ".GDAXI", None),
+    ("FTSE", "FTSE100", "pt", (2000.0, 20000.0), "^FTSE", ".FTSE", None),
+    ("STOXX", "欧洲50", "pt", (1000.0, 15000.0), "^STOXX50E", ".STOXX50E", None),
+)
+B2_PUB_KEYS = tuple(x[0] for x in B2_PUB)
+YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
+CNBC_QUOTE = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol"
+PUB_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "application/json,text/plain,*/*"}
+
+
+def parse_yahoo_chart(raw):
+    """Yahoo chart 接口 → {v: 最新价, prev: 前收, t: 最新成交时间(UTC datetime)}；结构不对返回 None。"""
+    try:
+        res = (((raw or {}).get("chart") or {}).get("result") or [None])[0] or {}
+        meta = res.get("meta") or {}
+    except AttributeError:
+        return None
+    v = num(meta.get("regularMarketPrice"))
+    if v is None:
+        return None
+    prev = num(meta.get("previousClose"))
+    if prev is None:
+        prev = num(meta.get("chartPreviousClose"))
+    ts = num(meta.get("regularMarketTime"))
+    return {"v": v, "prev": prev, "t": datetime.fromtimestamp(ts, UTC) if ts else None}
+
+
+def _cnbc_time(s):
+    """CNBC 的时间戳形如 2026-11-27T13:00:00.000-0500（带偏移）；解析不了返回 None。"""
+    if not s or not isinstance(s, str):
+        return None
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$", s.strip())
+    if not m:
+        return None
+    off = m.group(2)
+    if off and off != "Z" and ":" not in off:
+        off = off[:3] + ":" + off[3:]
+    return parse_iso(m.group(1) + (off or "Z"))
+
+
+def _cnbc_num(x):
+    return num(str(x).replace("%", "").replace(",", "")) if x is not None else None
+
+
+def parse_cnbc(raw) -> dict:
+    """CNBC 批量行情 → {代码(大写): {v, prev, t}}。"""
+    try:
+        rows = (raw.get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
+    except AttributeError:
+        return {}
+    if isinstance(rows, dict):
+        rows = [rows]
+    out = {}
+    for r in rows:
+        if not isinstance(r, dict) or not r.get("symbol"):
+            continue
+        v = _cnbc_num(r.get("last"))
+        if v is None:
+            continue
+        prev = _cnbc_num(r.get("previous_day_closing"))
+        if prev is None:
+            chg = _cnbc_num(r.get("change"))
+            prev = v - chg if chg is not None else None
+        out[str(r["symbol"]).upper()] = {"v": v, "prev": prev, "t": _cnbc_time(r.get("last_time"))}
+    return out
+
+
+class PublicQuotes:
+    """公开行情：先 Yahoo（逐个代码），读不到的再用 CNBC（一次批量）。每个结果都过数值范围校验；任何异常只影响那一项。
+    session 可注入（测试用假的）；超时很短（连接 3 秒 / 读取 6 秒），不重试——这是锦上添花的数据，不能拖慢监控。"""
+
+    def __init__(self, session=None):
+        self.s = session or requests.Session()
+        self.s.headers.update(PUB_HEADERS)
+
+    def _json(self, url, params=None):
+        """→ (数据或 None, 说明)。"""
+        try:
+            r = self.s.get(url, params=params, timeout=(3, 6))
+        except requests.RequestException as e:
+            return None, f"网络错误 {type(e).__name__}"
+        if r.status_code != 200:
+            return None, f"HTTP {r.status_code}"
+        try:
+            return r.json(), ""
+        except ValueError:
+            return None, "返回不是 JSON"
+
+    @staticmethod
+    def _valid(item, q) -> bool:
+        lo, hi = item[3]
+        v = q.get("v")
+        if v is None:
+            return False
+        if item[2] == "yield" and v > 15.0:                       # 个别来源把收益率放大 10 倍给（41.2 = 4.12%）
+            q["v"] = v = v / 10.0
+            if q.get("prev") is not None:
+                q["prev"] = q["prev"] / 10.0
+        return lo <= v <= hi
+
+    def fetch(self, keys=B2_PUB_KEYS) -> dict:
+        """→ {key: {v, prev, t(ISO)|None, src, tried: [说明…]}}（读不到的 key 也在里面，v=None，tried 里写原因）。"""
+        items = [x for x in B2_PUB if x[0] in keys]
+        res = {x[0]: {"v": None, "prev": None, "t": None, "src": None, "tried": []} for x in items}
+
+        def one(item):
+            data, why = self._json(YAHOO_CHART.format(sym=item[4]), {"range": "1d", "interval": "5m"})
+            q = parse_yahoo_chart(data) if data is not None else None
+            if q and self._valid(item, q):
+                return item[0], dict(q, src="Yahoo"), ""
+            return item[0], None, "Yahoo：" + (why or "读到了但内容不可用（结构变了或数值不合理）")
+
+        ex = ThreadPoolExecutor(max_workers=6)
+        try:
+            futs = {ex.submit(one, it): it for it in items}
+            done, pend = wait(list(futs), timeout=14.0)
+            for f in done:
+                try:
+                    k, q, why = f.result()
+                except Exception:  # noqa: BLE001
+                    continue
+                if q:
+                    res[k].update(q)
+                else:
+                    res[k]["tried"].append(why)
+            for f in pend:
+                res[futs[f][0]]["tried"].append("Yahoo：超时")
+        except Exception as e:  # noqa: BLE001
+            for k in res:
+                res[k]["tried"].append(f"Yahoo：线程池异常 {type(e).__name__}")
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)                # 不等没跑完的请求：这是锦上添花的数据，不能拖慢监控
+        miss = [x for x in items if res[x[0]]["v"] is None]
+        if miss:
+            data, why = self._json(CNBC_QUOTE, {"symbols": "|".join(x[5] for x in miss), "requestMethod": "itv", "noform": "1", "partnerId": "2",
+                                                "fund": "1", "exthrs": "1", "output": "json", "events": "1"})
+            got = parse_cnbc(data) if data is not None else {}
+            for it in miss:
+                q = got.get(it[5].upper())
+                if q and self._valid(it, q):
+                    res[it[0]].update(dict(q, src="CNBC"))
+                else:
+                    res[it[0]]["tried"].append("CNBC：" + (why or ("没有这个代码" if q is None else "数值不合理")))
+        for k, r in res.items():
+            if isinstance(r.get("t"), datetime):
+                r["t"] = iso(r["t"])
+        return res
+
+
+# ---- 10:00 简报：取数（一天一次，有总时间预算；每一项独立降级，任何一项读不到只影响那一项）----
+B2_BAR_SYMS = ("SPY", "QQQ", "SMH", "HYG", "VIXY")                          # 一定取的 5 分钟线：SPY 本体 / 科技龙头 / 半导体 / 高收益债 / VIX 期货代理
+B2_PROXY = {"US10Y": "IEF", "DXY": "UUP", "WTI": "USO"}                       # 公开源读不到时才取的代理 ETF（VIX 的代理 VIXY 已在上面）
+B2_PROXY_NAME = {"VIXY": "VIXY期货代理", "IEF": "IEF·10Y代理", "UUP": "UUP·美元代理", "USO": "USO·原油代理"}      # ≤ 12 列，和数据表的名称列等宽
+B2_BUDGET_S = 30.0                                                           # 取数总预算（秒）：一天只一次，用完就放弃剩下的项目
+
+
+def b2_oi_date(raw):
+    rows = unwrap(raw)
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    if isinstance(rows, list):
+        for r in rows:
+            if isinstance(r, dict) and r.get("date"):
+                return str(r["date"])[:10]
+    return None
+
+
+def fetch_bars_5m(uw, sym: str, day: date, prefer=None, deadline=None, limit: int = 500):
+    """取某只票的 5 分钟线（含盘前 / 盘后，K 线带 market_time）。UW 文档没写清 date / end_date / timeframe 的行为，所以和 1 分钟线一样依次试几种写法，
+    取到"今天常规时段至少一根"的第一种；prefer = 已经验证过能用的写法（先试它，省调用）。返回 (bars, 用到的写法或 None, 诊断列表)。"""
+    d_s = day.isoformat()
+    variants = {"tf": {"end_date": d_s, "timeframe": "1D", "limit": limit}, "date": {"date": d_s, "limit": limit}, "end": {"end_date": d_s, "limit": limit}}
+    order = ([prefer] if prefer in variants else []) + [k for k in ("tf", "date", "end") if k != prefer]
+    diag = []
+    for name in order:
+        if deadline is not None and time.monotonic() > deadline:
+            diag.append("超时未取")
+            break
+        r = uw.get(f"/api/stock/{sym}/ohlc/5m", variants[name], retries=1)
+        if not r.ok:
+            diag.append(f"{name} HTTP {r.status}")
+            if r.status in (401, 402, 403):                  # 权限 / 套餐问题：换写法没用
+                break
+            continue
+        bars = parse_bars_ext(r.data)
+        if any(b["mt"] == "r" and et_day(b["t"]) == day for b in bars):
+            return bars, name, diag
+        diag.append(f"{name} 没有今天的常规时段数据（共{len(bars)}根）")
+    return [], None, diag
+
+
+def collect_brief2(cfg: Cfg, uw, pub, now: datetime, spot=None, budget_s: float = B2_BUDGET_S) -> dict:
+    """10:00 简报要用的数据，一次取齐，返回可直接存进状态文件的 dict（全是字符串 / 数字 / 列表 / 字典）。
+    UW：5 分钟线（SPY / QQQ / SMH / HYG / VIXY，公开源缺哪项再补哪项的代理 ETF）、按行权价 OI、波动率期限结构（预期波动）、Market Tide、盘前 / 盘后财报、重大新闻；
+    公开源（Yahoo → CNBC）：VIX、美债 10Y、美元指数、WTI、ES 期货、亚欧指数，在后台线程里和 UW 取数同时进行。
+    diag[项目] = "ok" 或读不到的原因（给 probe / 排错用，也决定简报里哪些项目写"数据不可用"）。"""
+    t0 = time.monotonic()
+    deadline = t0 + budget_s
+    day = now.astimezone(ET).date()
+    day_s, now_ts, sym = day.isoformat(), now.timestamp(), cfg.symbol
+    out = {"day": day_s, "t": iso(now), "bars": {}, "variant": None, "pub": {}, "oi": None, "em": None, "tide": None,
+           "earn": None, "earn_ah": None, "news": None, "diag": {}}
+    dg = out["diag"]
+    ex = fut = None
+    if pub is not None and cfg.public_quotes:
+        ex = ThreadPoolExecutor(max_workers=1)
+        fut = ex.submit(pub.fetch)
+    else:
+        dg["public"] = "已关闭（PUBLIC_QUOTES=0）" if pub is not None else "没有公开行情读取器"
+
+    def call(name, path, params, parse):
+        if time.monotonic() > deadline:
+            dg[name] = "超时未取（取数总预算用完）"
+            return None
+        r = uw.get(path, params, retries=1)
+        if not r.ok:
+            dg[name] = f"HTTP {r.status} {(r.err or '')[:60]}".strip()
+            return None
+        try:
+            val = parse(r.data)
+        except Exception as e:  # noqa: BLE001
+            dg[name] = f"解析出错 {type(e).__name__}"
+            return None
+        if val is None or val == [] or val == {}:
+            dg[name] = f"返回为空或无法解析（结构：{shape(r.data)[:80]}）"
+            return None
+        dg[name] = "ok"
+        return val
+
+    try:
+        prefer = None
+
+        def bars_for(s_):
+            nonlocal prefer
+            bars, variant, dl = fetch_bars_5m(uw, s_, day, prefer, deadline)
+            if variant and prefer is None:
+                prefer = variant
+            sm = b2_bar_summary(bars, day, now_ts) if bars else None
+            if sm:
+                out["bars"][s_] = sm
+                dg["bars_" + s_] = "ok"
+            else:
+                dg["bars_" + s_] = ("；".join(dl) or "返回为空")[:140]
+
+        for s_ in B2_BAR_SYMS:
+            bars_for(s_)
+        out["variant"] = prefer
+        if fut is not None:                                                    # 公开行情：和上面的 UW 取数同时在后台跑，这里收结果
+            try:
+                out["pub"] = fut.result(timeout=max(1.0, deadline - time.monotonic() + 4.0))
+                dg["public"] = "ok"
+            except Exception as e:  # noqa: BLE001
+                out["pub"] = {}
+                dg["public"] = f"公开行情超时或出错（{type(e).__name__}）"
+        for key, proxy in B2_PROXY.items():                                    # 公开源读不到的项目 → 退到 ETF 代理（简报里标"代理"）
+            if (out["pub"].get(key) or {}).get("v") is None and proxy not in out["bars"]:
+                bars_for(proxy)
+        sp = spot or (out["bars"].get(sym) or {}).get("last")
+        if sp:
+            def p_oi(raw):
+                sm = oi_summary(parse_oi_per_strike(raw), sp)
+                return dict(sm, date=b2_oi_date(raw)) if sm else None
+            out["oi"] = call("oi", f"/api/stock/{sym}/oi-per-strike", None, p_oi)
+            out["em"] = call("em", f"/api/stock/{sym}/volatility/term-structure", None, lambda raw: b2_expected_move(parse_term_structure(raw), sp, day_s))
+        else:
+            dg["oi"] = dg["em"] = "没有现价，无法定位行权价范围"
+        out["tide"] = call("tide", "/api/market/market-tide", {"date": day_s}, lambda raw: b2_tide_summary(parse_market_tide(raw), day, now_ts))
+        out["earn"] = call("earn", "/api/earnings/premarket", {"date": day_s, "limit": 100}, lambda raw: parse_premarket_earnings(raw))
+        ah = call("earn_ah", "/api/earnings/afterhours", {"date": day_s, "limit": 100}, lambda raw: parse_premarket_earnings(raw, 100))
+        if ah:                                                                  # 盘后只列大权重股；其余标普500成分股只报个数（简报里写明，不假装没有）
+            mg = [x for x in ah["top"] if x["mega"]]
+            out["earn_ah"] = {"top": mg[:8], "total": ah["total"], "sp": len(ah["top"]) - len(mg) + ah.get("more", 0)}
+        else:
+            out["earn_ah"] = None
+        out["news"] = call("news", "/api/news/headlines", {"major_only": "true", "limit": 50}, lambda raw: {"items": parse_headlines(raw, now), "oldest": headlines_oldest(raw)})
+    finally:
+        if ex is not None:
+            ex.shutdown(wait=False, cancel_futures=True)
+    out["took"] = round(time.monotonic() - t0, 1)
+    return out
+
+
+# ---- 简报里的判断：跨资产打分 / 概率 / 触发位 / 点评（全是规则，不调用大模型）----
+def b2_chg(sm, ref: str = "prev"):
+    """5 分钟线摘要 → 最新价相对"前收 / 开盘"的涨跌幅（%）；缺数据返回 None。"""
+    if not sm or sm.get("last") is None:
+        return None
+    base = sm.get("prev") if ref == "prev" else sm.get("open")
+    return None if not base else (sm["last"] - base) / base * 100.0
+
+
+def b2_intermarket(data: dict, now_ts: float) -> dict:
+    """"前瞻三剑客"的第 2、3 项 + VIX / 美债 / 美元：每项 +1（偏风险偏好 / 偏多）、0（中性）、−1（偏避险 / 偏空），数据缺失或过旧的项目 = None（不计分）。
+    返回 {"score": 合计, "n": 有效项数, "items": [(key, 名称, 分数|None, 说明)]}。阈值是经验取值（QQQ/SMH 相对 ±0.10pp、HYG 离 VWAP ±$0.015、VIX ±3%、
+    10Y ±3bp、美元 ±0.3%），没有用历史数据校准。Market Tide 取 UW 当天累计曲线的"开盘以来净增量"（见 b2_tide_summary）：倾向 ≥+0.10 记 +1、≤−0.10 记 −1（UW 口径的多空），
+    文字里另外标注它和 SPY 开盘以来的走势是同向还是背离；它对之后涨跌的预测力没有用历史数据验证。"""
+    bars, pub = data.get("bars") or {}, data.get("pub") or {}
+    items = []
+
+    def fresh(sm):
+        return bool(sm) and sm.get("last") is not None and (now_ts - (sm.get("last_t") or 0)) <= 900.0
+
+    spy = bars.get("SPY")
+    spy_o = b2_chg(spy, "open") if fresh(spy) else None
+    for s_ in ("QQQ", "SMH"):
+        sm = bars.get(s_)
+        a = b2_chg(sm, "open") if fresh(sm) else None
+        if a is None or spy_o is None:
+            items.append((s_, f"{s_}相对SPY", None, f"{s_} 相对 SPY：数据不可用"))
+            continue
+        rel = a - spy_o
+        sc = 1 if rel >= 0.10 else (-1 if rel <= -0.10 else 0)
+        items.append((s_, f"{s_}相对SPY", sc, f"{s_} 较开盘 {a:+.2f}% vs SPY {spy_o:+.2f}%（相对 {rel:+.2f}pp）→ " + {1: "更强", -1: "更弱", 0: "同步"}[sc]))
+    h = bars.get("HYG")
+    if fresh(h) and h.get("vwap"):
+        dv = h["last"] - h["vwap"]
+        sc = 1 if dv >= 0.015 else (-1 if dv <= -0.015 else 0)
+        co = b2_chg(h, "open")
+        items.append(("HYG", "HYG(信用)", sc, f"HYG {h['last']:.2f}｜合成VWAP {h['vwap']:.2f}（{'之上' if dv > 0 else '之下'} {abs(dv):.2f}）"
+                                             + (f"｜较开盘 {co:+.2f}%" if co is not None else "") + " → " + {1: "信用偏风险偏好", -1: "信用偏避险", 0: "中性"}[sc]))
+    else:
+        items.append(("HYG", "HYG(信用)", None, "HYG 5分钟线 + VWAP：数据不可用"))
+    v = pub.get("VIX") or {}
+    vp = v.get("prev")
+    if v.get("v") is not None and vp:
+        chg = (v["v"] - vp) / vp * 100.0
+        sc = 1 if chg <= -3.0 else (-1 if chg >= 3.0 else 0)
+        items.append(("VIX", "VIX", sc, f"VIX {v['v']:.2f}（{chg:+.1f}%）→ " + {1: "回落（偏风险偏好）", -1: "上升（偏避险）", 0: "平稳"}[sc]))
+    else:
+        vy = bars.get("VIXY")
+        chg = (b2_chg(vy, "prev") if b2_chg(vy, "prev") is not None else b2_chg(vy, "open")) if fresh(vy) else None
+        basis = "较前收" if (fresh(vy) and b2_chg(vy, "prev") is not None) else "较开盘"
+        if chg is None:
+            items.append(("VIX", "VIX", None, "VIX：数据不可用（公开源和 VIXY 代理都没读到）"))
+        else:
+            sc = 1 if chg <= -1.0 else (-1 if chg >= 1.0 else 0)
+            items.append(("VIX", "VIX", sc, f"VIX 点位读不到｜VIXY（代理）{basis} {chg:+.2f}% → " + {1: "回落（偏风险偏好）", -1: "上升（偏避险）", 0: "平稳"}[sc]))
+    y = pub.get("US10Y") or {}
+    if y.get("v") is not None and y.get("prev") is not None:
+        bp = (y["v"] - y["prev"]) * 100.0
+        sc = -1 if bp >= 3.0 else (1 if bp <= -3.0 else 0)
+        items.append(("US10Y", "美债10Y", sc, f"10Y {y['v']:.3f}%（{bp:+.1f}bp）→ " + {-1: "收益率上行（压制）", 1: "收益率下行（支撑）", 0: "平稳"}[sc]))
+    else:
+        ie = bars.get("IEF")
+        chg = b2_chg(ie, "prev") if fresh(ie) else None
+        if chg is None and fresh(ie):
+            chg = b2_chg(ie, "open")
+        if chg is None:
+            items.append(("US10Y", "美债10Y", None, "10Y 收益率：数据不可用（公开源和 IEF 代理都没读到）"))
+        else:
+            sc = 1 if chg >= 0.15 else (-1 if chg <= -0.15 else 0)
+            items.append(("US10Y", "美债10Y", sc, f"10Y 点位读不到｜IEF（代理，价格涨=收益率跌）{chg:+.2f}% → " + {1: "收益率下行（支撑）", -1: "收益率上行（压制）", 0: "平稳"}[sc]))
+    dx = pub.get("DXY") or {}
+    if dx.get("v") is not None and dx.get("prev"):
+        chg = (dx["v"] - dx["prev"]) / dx["prev"] * 100.0
+        sc = -1 if chg >= 0.3 else (1 if chg <= -0.3 else 0)
+        items.append(("DXY", "美元DXY", sc, f"美元指数 {dx['v']:.2f}（{chg:+.2f}%）→ " + {-1: "走强（压制）", 1: "走弱（支撑）", 0: "平稳"}[sc]))
+    else:
+        uu = bars.get("UUP")
+        chg = b2_chg(uu, "prev") if fresh(uu) else None
+        if chg is None and fresh(uu):
+            chg = b2_chg(uu, "open")
+        if chg is None:
+            items.append(("DXY", "美元DXY", None, "美元指数：数据不可用（公开源和 UUP 代理都没读到）"))
+        else:
+            sc = -1 if chg >= 0.25 else (1 if chg <= -0.25 else 0)
+            items.append(("DXY", "美元DXY", sc, f"美元指数点位读不到｜UUP（代理）{chg:+.2f}% → " + {-1: "走强（压制）", 1: "走弱（支撑）", 0: "平稳"}[sc]))
+    td = data.get("tide")
+    if td and (now_ts - (td.get("last_t") or 0)) <= 1200.0:
+        tilt = td["tilt"]
+        sc = 1 if tilt >= 0.10 else (-1 if tilt <= -0.10 else 0)
+        if sc == 0:
+            word = "倾向不明显 → 中性"
+        else:
+            lean = "偏多" if sc > 0 else "偏空"
+            if spy_o is not None and abs(spy_o) >= 0.05:
+                word = lean + ("，和 SPY 开盘以来的走势同向（互相印证）" if (tilt > 0) == (spy_o > 0) else "，和 SPY 开盘以来的走势背离（价格没被资金流印证）")
+            else:
+                word = lean + "（SPY 开盘以来涨跌不明显，比不了同向 / 背离）"
+        items.append(("TIDE", "MarketTide", sc, f"Market Tide（全市场期权，不只 SPY）开盘以来 Call净 {money(td['ncp'], True)}｜Put净 {money(td['npp'], True)}｜倾向 {tilt:+.2f}（−1偏空～+1偏多）→ {word}"))
+    else:
+        items.append(("TIDE", "MarketTide", None, "Market Tide：数据不可用"))
+    ok = [it for it in items if it[2] is not None]
+    return {"score": sum(it[2] for it in ok), "n": len(ok), "items": items}
+
+
+B2_CAP_PP = 15            # 每个结果（偏多 / 偏空 / 震荡）相对底数的最大调整幅度（百分点）
+
+
+def b2_probability(px, vwap, orb_hi, orb_lo, flip, im: dict) -> dict:
+    """10:00→收盘 偏多 / 偏空 / 震荡 的粗略概率 = 底数（65 日实测，上下对称化）+ 几条盘面信息的调整（每条的幅度是我主观定的，没有用历史数据校准）。
+    调整逐条列出来；每个结果的合计调整限制在 ±15 个百分点以内；结果取整后合计 100，最低不低于 5%。
+    返回 {"base": (多, 空, 震荡), "lines": [(说明, 多, 空, 震荡)], "adj": (多, 空, 震荡), "final": (多, 空, 震荡), "capped": 是否触顶}。"""
+    base = (33, 33, 34)
+    lines = []
+    if px and vwap:
+        gap = (px - vwap) / vwap * 100.0
+        if gap >= 0.03:
+            lines.append((f"价格在 VWAP 之上（{gap:+.2f}%）", 3, -3, 0))
+        elif gap <= -0.03:
+            lines.append((f"价格在 VWAP 之下（{gap:+.2f}%）", -3, 3, 0))
+        else:
+            lines.append((f"价格贴着 VWAP（{gap:+.2f}%）", 0, 0, 0))
+    if px and orb_hi is not None and orb_lo is not None:
+        if px > orb_hi:
+            lines.append(("价格在开盘30分钟区间上方", 4, -2, -2))
+        elif px < orb_lo:
+            lines.append(("价格在开盘30分钟区间下方", -2, 4, -2))
+        else:
+            lines.append(("价格还在开盘30分钟区间内", -2, -2, 4))
+    if px and flip is not None:
+        if px >= flip:
+            lines.append(("现价在 Flip 之上（正Gamma）", -2, -2, 4))
+        else:
+            lines.append(("现价在 Flip 之下（负Gamma）", 2, 2, -4))
+    if im and im.get("n", 0) >= 3 and im.get("score"):
+        k = max(-6, min(6, int(round(im["score"] * 1.5))))
+        lines.append((f"跨资产打分 {im['score']:+d}（{im['n']}项）", k, -k, 0))
+    tot = [sum(x[i] for x in lines) for i in (1, 2, 3)]
+    capped = any(abs(t) > B2_CAP_PP for t in tot)
+    tot = [max(-B2_CAP_PP, min(B2_CAP_PP, t)) for t in tot]
+    res = sum(tot)                                                   # 封顶后三项合计可能不再是 0：把差额补到没有触顶的那一项（优先"震荡"）
+    if res:
+        for i in (2, 0, 1):
+            if abs(tot[i]) < B2_CAP_PP:
+                tot[i] = max(-B2_CAP_PP, min(B2_CAP_PP, tot[i] - res))
+                break
+    f = [base[i] + tot[i] for i in range(3)]
+    f = [max(5, x) for x in f]
+    s_ = sum(f)
+    f = [int(round(x * 100.0 / s_)) for x in f]
+    f[2] += 100 - sum(f)                                             # 取整误差并进"震荡"
+    return {"base": base, "lines": lines, "adj": tuple(tot), "final": tuple(f), "capped": capped}
+
+
+def b2_lean(final) -> str:
+    """概率 → 一个词：偏多 / 偏空 / 震荡（多空差 ≥ 8 个百分点、且最大的方向概率高于震荡，才算有倾向）。"""
+    u, d, r = final
+    if abs(u - d) >= 8 and max(u, d) >= r:
+        return "up" if u > d else "down"
+    return "range"
+
+
+def b2_dims(px, vwap, orb_hi, orb_lo, x0, tide, im) -> dict:
+    """顶级交易员的"三维共振"：结构（价格相对 VWAP / 开盘区间）/ 订单流（0DTE 买方权利金 + Market Tide）/ 跨资产（打分）。每维 +1 / −1 / 0（没有明确方向或数据缺失）。"""
+    st = 0
+    if px and vwap:
+        st += 1 if px > vwap else (-1 if px < vwap else 0)
+    if px and orb_hi is not None and orb_lo is not None:
+        st += 1 if px > orb_hi else (-1 if px < orb_lo else 0)
+    fl = 0
+    if x0 and x0.get("ca") is not None and x0.get("pa") is not None and x0["ca"] > 0 and x0["pa"] > 0:
+        r = x0["ca"] / x0["pa"]
+        fl += 1 if r >= 1.3 else (-1 if r <= 1 / 1.3 else 0)
+    if tide and abs(tide.get("tilt", 0.0)) >= 0.10:
+        fl += 1 if tide["tilt"] > 0 else -1
+    imd = 0
+    if im and im.get("n", 0) >= 3 and abs(im.get("score", 0)) >= 2:
+        imd = 1 if im["score"] > 0 else -1
+    sg = lambda v: 1 if v > 0 else (-1 if v < 0 else 0)  # noqa: E731
+    dims = {"struct": sg(st), "flow": sg(fl), "inter": imd}
+    ups, dns = sum(1 for v in dims.values() if v > 0), sum(1 for v in dims.values() if v < 0)
+    if ups > dns:
+        dims["n"], dims["dir"] = ups, "up"
+    elif dns > ups:
+        dims["n"], dims["dir"] = dns, "down"
+    else:
+        dims["n"], dims["dir"] = ups, ("mixed" if ups > 0 else None)        # 多空维数相同：有分歧（mixed）或全都没有明确方向（None）
+    return dims
+
+
+# ---- 简报的版面：按固定顺序排成若干"节"，再按长度打包成几条消息（Telegram 单条上限约 4000 字，所以必然要分条）----
+def b2_tstr(ts, now: datetime) -> str:
+    """数据时间（epoch 秒）→ 表里的短时间：今天 "09:59"；昨天 "昨16:00"；更早 "11-25"；没有时间 "时间不详"。"""
+    if ts is None:
+        return "时间不详"
+    t = datetime.fromtimestamp(ts, ET)
+    nd = now.astimezone(ET).date()
+    if t.date() == nd:
+        return t.strftime("%H:%M")
+    if t.date() == nd - timedelta(days=1):
+        return "昨" + t.strftime("%H:%M")
+    return t.strftime("%m-%d")
+
+
+def b2_mark(ts, now: datetime, limit_s: float = 900.0) -> str:
+    """● = 数据时间在 15 分钟内（视为实时）；○ = 较旧或已收盘；? = 没有时间。"""
+    if ts is None:
+        return "?"
+    return "●" if 0 <= now.timestamp() - ts <= limit_s else "○"
+
+
+def b2_row(name, val, chg, src) -> str:
+    return f"{padw(name, 12)}{padw(val, 9, True)} {padw(chg, 8, True)} {src}"
+
+
+def b2_pct_s(x, star: bool = False) -> str:
+    return "—" if x is None else f"{x:+.2f}%" + ("*" if star else "")
+
+
+def b2_data_rows(ctx: dict):
+    """数据时间戳表的行 + 完全读不到的项目名。每行：名称｜数值｜较前收涨跌｜来源+数据时间+新旧标记（U=UW Y=Yahoo C=CNBC 档=本程序的前一日存档）。"""
+    now, data = ctx["now"], ctx["data"]
+    bars, pub = data.get("bars") or {}, data.get("pub") or {}
+    spy = bars.get("SPY") or {}
+    rows, missing = [], []
+    prev, pd_, ps = ctx.get("prev"), ctx.get("prev_d"), ctx.get("prev_src")
+    if prev:
+        rows.append(b2_row("SPY前收", f"{prev:.2f}", "", f"{ps or ''}{(pd_ or '')[5:]}"))
+    else:
+        missing.append("SPY前收")
+    if spy.get("pre") is not None and spy.get("pre_t"):
+        rows.append(b2_row("SPY盘前", f"{spy['pre']:.2f}", b2_pct_s((spy["pre"] - prev) / prev * 100.0 if prev else None), f"U{b2_tstr(spy['pre_t'], now)}{b2_mark(spy['pre_t'], now)}"))
+    else:
+        missing.append("SPY盘前")
+    if spy.get("open") is not None:
+        rows.append(b2_row("SPY开盘", f"{spy['open']:.2f}", b2_pct_s((spy["open"] - prev) / prev * 100.0 if prev else None), f"U{b2_tstr(spy['open_t'], now)}"))
+    else:
+        missing.append("SPY开盘")
+    px, px_t, px_src = ctx.get("P"), ctx.get("P_ts"), "U"
+    if px is None and spy.get("last") is not None and (now.timestamp() - (spy.get("last_t") or 0)) <= 600:
+        px, px_t = spy["last"], spy.get("last_t")
+    if px is not None:
+        rows.append(b2_row("SPY最新", f"{px:.2f}", b2_pct_s((px - prev) / prev * 100.0 if prev else None), f"{px_src}{b2_tstr(px_t, now)}{b2_mark(px_t, now)}"))
+    else:
+        missing.append("SPY最新")
+
+    def pub_row(key, name, kind):
+        q = pub.get(key) or {}
+        if q.get("v") is None:
+            return False
+        t = parse_iso(q.get("t"))
+        ts = t.timestamp() if t else None
+        v, pv = q["v"], q.get("prev")
+        if kind == "y":
+            val, chg = f"{v:.3f}%", ("—" if pv is None else f"{(v - pv) * 100.0:+.1f}bp")
+        else:
+            val = f"{v:,.2f}" if (kind == "px" or v < 1000) else f"{v:,.0f}"
+            chg = b2_pct_s((v - pv) / pv * 100.0 if pv else None)
+        rows.append(b2_row(name, val, chg, f"{'Y' if q.get('src') == 'Yahoo' else 'C'}{b2_tstr(ts, now)}{b2_mark(ts, now)}"))
+        return True
+
+    def proxy_row(sym):
+        sm = bars.get(sym)
+        if not sm or sm.get("last") is None:
+            return False
+        c = b2_chg(sm, "prev")
+        star = c is None
+        c = b2_chg(sm, "open") if star else c
+        rows.append(b2_row(B2_PROXY_NAME[sym], f"{sm['last']:.2f}", b2_pct_s(c, star), f"U{b2_tstr(sm.get('last_t'), now)}{b2_mark(sm.get('last_t'), now)}"))
+        return True
+
+    if not pub_row("ES", "ES期货", "px"):
+        missing.append("ES期货")
+    if not pub_row("VIX", "VIX", "px"):
+        missing.append("VIX点位")
+    if not proxy_row("VIXY"):
+        missing.append("VIX期货(代理VIXY)")
+    if not pub_row("US10Y", "美债10Y", "y") and not proxy_row("IEF"):
+        missing.append("美债10Y")
+    if not pub_row("DXY", "美元DXY", "px") and not proxy_row("UUP"):
+        missing.append("美元指数")
+    if not pub_row("WTI", "WTI原油", "px") and not proxy_row("USO"):
+        missing.append("WTI原油")
+    gone = []
+    for key, name in (("N225", "日经225"), ("HSI", "恒生"), ("SSEC", "上证"), ("DAX", "DAX"), ("FTSE", "FTSE100"), ("STOXX", "欧洲50")):
+        if not pub_row(key, name, "idx"):
+            gone.append(name)
+    if gone:
+        missing.append("隔夜亚欧：" + "/".join(gone))
+    return rows, missing
+
+
+def b2_data_segs(ctx: dict) -> list:
+    rows, missing = b2_data_rows(ctx)
+    segs = [("b", "【1 数据时间戳表】"), ("t", "来源 U=UW Y=Yahoo C=CNBC 档=本程序前一日存档｜时间=数据时间(ET)｜●15分钟内 ○较旧/已收盘｜涨跌=较前收（* = 没有前收，较今日开盘）")]
+    segs.append(("pre", rows) if rows else ("t", "（没有任何可显示的行情）"))
+    if any("代理" in r for r in rows):
+        segs.append(("t", "「…代理」= 公开源读不到时，用对应 ETF 的价格代替：数值是 ETF 价格、不是指数点位，只看涨跌方向（VIXY 是 VIX 短期期货 ETF，不等于 VIX 期货本身）。"))
+    if missing:
+        segs.append(("t", "数据不可用：" + "；".join(missing) + "。读不到就是读不到，不拿旧数据或估算值顶替"
+                          + ("（亚欧指数没有 ETF 代理：ETF 只在美股时段交易，反映不了亚欧夜盘的涨跌）" if any(x.startswith("隔夜亚欧") for x in missing) else "") + "。"))
+    return segs
+
+
+def b2_three_segs(ctx: dict, im: dict) -> list:
+    """前瞻三剑客：$TICK（没有自动数据源，写读法让你自己看）/ HYG + VWAP / UW Market Tide + QQQ·SMH 相对强弱。"""
+    by = {it[0]: it for it in im["items"]}
+    segs = [("b", "【前瞻三剑客·跨资产核对】")]
+    segs.append(("t", "① $TICK（1分钟图）：没有自动数据源 → 请自己看。读法（经验法则）：0 轴上方持续运行、回落不破 0 = 买盘强；±600 以外为极端，连续 ±1000 以外后常见反向；"
+                      "价格创新高而 TICK 没跟着创新高 = 背离，不追。"))
+    segs.append(("t", "② " + by["HYG"][3]))
+    segs.append(("t", "③ " + by["TIDE"][3]))
+    segs.append(("t", "   读法：Call净 = ask 侧减 bid 侧的 Call 权利金，Put净同理；Call净上升且 Put净下降 = 偏多（UW 的口径）。它是 UW 当天的累计曲线，我取\"最新值减开盘基线\"；"
+                      "它对之后涨跌的预测力没有用历史数据验证，所以只当参照，不单独当信号。"))
+    segs.append(("t", "   " + by["QQQ"][3]))
+    segs.append(("t", "   " + by["SMH"][3]))
+    segs.append(("t", "其他：" + by["VIX"][3] + "；" + by["US10Y"][3] + "；" + by["DXY"][3]))
+    segs.append(("t", f"跨资产合计 {im['score']:+d}（{im['n']}/7 项有数据；>0 偏风险偏好，<0 偏避险；各项阈值是经验取值）"))
+    return segs
+
+
+def b2_cal_segs(ctx: dict) -> list:
+    """经济日历（单独成表）：美东时间｜星级｜项目｜预期｜前值｜实际。UW 不提供"实际值" → 未到点写"待公布"，已过点写"UW无实际值"。"""
+    now, cal = ctx["now"], ctx.get("cal")
+    segs = [("b", "【经济日历｜美东时间｜来源 UW（UTC 时间戳已换算成 ET）】")]
+    if not cal or not cal.get("ok") or cal.get("date") != ctx["day"]:
+        segs.append(("t", f"数据不可用：UW 经济日历读不到（{(cal or {}).get('err') or '没取到'}）。请自己对一下官方日历（BLS / 美联储官网）。"))
+        return segs
+    rows = []
+    for ev in cal.get("events") or []:
+        t = parse_iso(ev.get("t"))
+        if t is not None:
+            n, note = b2_event_stars(ev)
+            rows.append((t, n, note, ev))
+    if not rows:
+        segs.append(("t", "今天 UW 日历里没有登记的定时事件。"))
+        return segs
+    rows.sort(key=lambda r: r[0])                                    # 按时间排（UW 已排好，这里再保证一次；同一时刻保持原顺序）
+    omit = 0
+    if len(rows) > 10:                                              # 太多时先留星级高的，再按时间排；低星项目只报个数
+        keep = sorted(rows, key=lambda r: (-r[1], r[0]))[:10]
+        omit = len(rows) - 10
+        rows = sorted(keep, key=lambda r: r[0])
+    lines = []
+    for t, n, note, ev in rows:
+        tag = b2_stars(n) + (f"({note})" if note in ("补", "默认") else "")
+        spk = b2_is_speaker(ev) and not re.search(r"press conference", (ev.get("name") or "").lower())
+        lines.append(f"{hm(t)} {tag} " + (short_speaker(ev["name"]) if spk else ev["name"][:40]) + (f"（{note}）" if spk and note else ""))
+        if not spk:
+            act = "待公布" if t.timestamp() > now.timestamp() else "已到点·UW无实际值"
+            lines.append(f"      预期 {b2_numfmt(ev.get('fc')) or '—'}｜前值 {b2_numfmt(ev.get('prev')) or '—'}｜实际 {act}")
+    segs.append(("t", "\n".join(lines)))
+    if omit:
+        segs.append(("t", f"（另有 {omit} 项低星项目未列出）"))
+    segs.append(("t", "星级按固定规则（★★★★★ 非农（含失业率、时薪）/CPI/FOMC 决议（含点阵图）；★★★★ PCE/ISM/零售/GDP/主席讲话/10年30年国债拍卖；★★★ 初请/PPI/JOLTS/ADP/消费者信心/有投票权官员；"
+                      "★★ S&P PMI/营建/工厂订单/无投票权官员；★ 库存/短债拍卖/其他次要数据）。(补)=文档没列、按同类补；(默认)=没匹配到规则、按 ★；不做当日上调/下调。"
+                      f"有投票权官员名单取自美联储官网（{B2_VOTERS_ASOF} 更新，{B2_VOTER_YEAR} 年）。UW 不提供经济数据的\"实际值\"，已过点的项目请看官方发布。"))
+    return segs
+
+
+def b2_earn_news_segs(ctx: dict) -> list:
+    data, now = ctx["data"], ctx["now"]
+    segs = [("b", "【财报与重大新闻】")]
+    e = data.get("earn")
+    if e is None:
+        segs.append(("t", "盘前财报：数据不可用（UW 财报接口没读到）。"))
+    elif not e["top"]:
+        segs.append(("t", f"盘前财报：今天盘前没有标普500成分股 / 大权重股公布（UW 共登记 {e['total']} 家）。"))
+    else:
+        parts = []
+        for x in e["top"]:
+            eps = f"预期EPS {x['eps']:.2f}" if x.get("eps") is not None else "预期EPS —"
+            act = f"｜实际EPS {x['act']:.2f}" if x.get("act") is not None else "｜实际EPS UW未更新"
+            em = f"｜隐含波动±{x['em']:.1f}%" if x.get("em") is not None else ""
+            parts.append(f"{'🔹' if x['mega'] else ''}{x['sym']}（{eps}{act}{em}）")
+        segs.append(("t", "盘前（已公布或正在公布；实际EPS 由 UW 在公布后更新，没更新的如实写出）：" + "；".join(parts) + (f"；另有 {e['more']} 家" if e.get("more") else "") + "｜🔹=大权重股"))
+    ah = data.get("earn_ah")
+    if ah is None:
+        segs.append(("t", "盘后财报（今天收盘后）：数据不可用。"))
+    else:
+        sp = ah.get("sp") or 0
+        sp_t = f"；另有 {sp} 家标普500成分股（不是大权重股，未列出）" if sp else ""
+        if ah["top"]:
+            segs.append(("t", "盘后（今天收盘后；只列 20 家大权重股）：" + "；".join(
+                f"🔹{x['sym']}（" + "｜".join(p for p in ((f"预期EPS {x['eps']:.2f}" if x.get("eps") is not None else ""),
+                                                         (f"隐含波动±{x['em']:.1f}%" if x.get("em") is not None else "")) if p) + "）"
+                if (x.get("eps") is not None or x.get("em") is not None) else f"🔹{x['sym']}" for x in ah["top"]) + sp_t + "｜尾盘前后留意"))
+        else:
+            segs.append(("t", f"盘后财报：UW 登记今天收盘后共 {ah.get('total', 0)} 家，其中没有大权重股（苹果、微软、英伟达等 20 家）{sp_t}。"))
+    nw = data.get("news")
+    if nw is None:
+        segs.append(("t", "重大新闻：数据不可用（UW 新闻接口没读到）。"))
+    else:
+        items, oldest = nw.get("items") or [], nw.get("oldest")
+        cover = f"，接口只给最新一批，覆盖到 {b2_tstr(oldest, now)} 之后" if oldest else ""
+        if not items:
+            segs.append(("t", f"重大新闻：UW 标为重大、不是新闻稿 / 加密货币来源、且和宏观 / 大权重股相关的标题，这一批里没有{cover}。"))
+        else:
+            segs.append(("t", f"重大新闻（UW 标为重大，已滤掉新闻稿和加密货币来源，只留宏观关键词 / 大权重股相关或 Tradex 宏观快讯；英文原题{cover}；是近似筛选，可能漏掉，请自己扫一眼头条）：\n" + "\n".join(
+                f"{b2_tstr(x['t'], now)} {x['text']}" + (f"（{x['src']}）" if x.get("src") else "") for x in items)))
+    return segs
+
+
+def b2_levels(ctx: dict) -> list:
+    """结构表里所有的价位 → [(价格, 名称, 是否可作触发位)]，价格从高到低；同价（差 < 0.005）合并名称。"""
+    prim, data = ctx.get("prim") or {}, ctx["data"]
+    spy = (data.get("bars") or {}).get("SPY") or {}
+    raw = []
+
+    def add(px, nm, trig=True):
+        if px is not None:
+            raw.append((float(px), nm, trig))
+
+    flip = ctx.get("flip")
+    add(flip if flip is not None else prim.get("flip"), "Gamma Flip")
+    add(prim.get("call"), "Call Wall")
+    if prim.get("call_max") is not None and prim.get("call") is not None and abs(prim["call_max"] - prim["call"]) >= 0.5:
+        add(prim["call_max"], "Call最大墙")
+    add(prim.get("put"), "Put Wall")
+    if prim.get("put_max") is not None and prim.get("put") is not None and abs(prim["put_max"] - prim["put"]) >= 0.5:
+        add(prim["put_max"], "Put最大墙")
+    add(prim.get("magnet"), "磁吸", False)
+    oi = data.get("oi")
+    if oi:
+        add(oi["tot"][0], "最大OI位")
+        add(oi["call"][0], "Call OI峰", False)
+        add(oi["put"][0], "Put OI峰", False)
+    em, base = data.get("em"), ctx.get("P") or spy.get("last")
+    if em and base:
+        add(base + em["em"], "预期波动上沿", False)
+        add(base - em["em"], "预期波动下沿", False)
+    add(spy.get("vwap"), "VWAP")
+    add(spy.get("orb_hi"), "开盘区间高")
+    add(spy.get("orb_lo"), "开盘区间低")
+    add(ctx.get("prev"), "前收", False)
+    raw.sort(key=lambda r: -r[0])
+    out = []
+    for px, nm, trig in raw:
+        if out and abs(out[-1][0] - px) < 0.005:
+            out[-1] = (out[-1][0], out[-1][1] + "/" + nm, out[-1][2] or trig)
+        else:
+            out.append((px, nm, trig))
+    return out
+
+
+def b2_triggers(levels: list, P) -> dict:
+    """现价上方 / 下方最近的两个"可作触发位"的价位（离现价至少 0.03%，太近的不算）。"""
+    if P is None:
+        return {"up": [], "down": []}
+    up = sorted([(px, nm) for px, nm, tg in levels if tg and px > P * 1.0003], key=lambda r: r[0])[:2]
+    dn = sorted([(px, nm) for px, nm, tg in levels if tg and px < P * 0.9997], key=lambda r: -r[0])[:2]
+    return {"up": up, "down": dn}
+
+
+def b2_struct_segs(ctx: dict, levels: list) -> list:
+    """期权结构表：五个关键价位（Call Wall / Put Wall / Gamma Flip / 最大持仓行权价 / 预期波动区间）+ 0DTE 情况，另附 VWAP / 开盘区间 / 前收；拿不到的写"数据不可用"。"""
+    P, data = ctx.get("P"), ctx["data"]
+    segs = [("b", "【2 期权结构表】")]
+    lines = []
+    placed = False
+    for px, nm, _tg in levels:
+        if P is not None and not placed and px < P:
+            lines.append(f"{P:7.2f} {'=' * 13}  现价")
+            placed = True
+        if P is not None:
+            dlt = round(px - P, 2) + 0.0
+            pc = round(dlt / P * 100.0, 1) + 0.0
+            lines.append(f"{px:7.2f} {dlt:+6.2f} {pc:+5.1f}%  {nm}")
+        else:
+            lines.append(f"{px:7.2f}  {nm}")
+    if P is not None and not placed:
+        lines.append(f"{P:7.2f} {'=' * 13}  现价")
+    segs.append(("pre", lines) if lines else ("t", "关键价位：数据不可用（UW 点位 / 按行权价数据都没读到）"))
+    prim = ctx.get("prim") or {}
+    miss = [nm for nm, ok in (("Call Wall", prim.get("call") is not None), ("Put Wall", prim.get("put") is not None),
+                              ("Gamma Flip", (ctx.get("flip") is not None) or (prim.get("flip") is not None)),
+                              ("最大持仓行权价", bool(data.get("oi"))), ("预期波动区间", bool(data.get("em")))) if not ok]
+    if miss:
+        segs.append(("t", "数据不可用：" + "、".join(miss)))
+    flip, side = ctx.get("flip"), ctx.get("flip_side")
+    g = ctx.get("greek")
+    gm = []
+    if side in ("above", "below"):
+        gm.append("现价在 Flip " + ("之上 → 正Gamma：做市商倾向高抛低吸、抑制波动，突破容易被拉回" if side == "above" else "之下 → 负Gamma：做市商倾向追涨杀跌、放大波动，破位容易走成趋势"))
+    elif flip is not None and P is not None:
+        gm.append("现价在 Flip " + ("之上" if P >= flip else "之下") + "（区内，未确认）")
+    if g:
+        clash = side in ("above", "below") and ((side == "above") != (g["net"] > 0))        # Flip 位置和日度净 Gamma 符号不一致时，说明一句（两个口径本来就可能不同）
+        gm.append(f"日度净Gamma（OI口径）{'偏正' if g['net'] > 0 else '偏负'}（净占比 {g['ratio'] * 100:+.0f}%" + ("；和 Flip 是两个口径，不一定同向" if clash else "") + "）")
+    if gm:
+        segs.append(("t", "Gamma：" + "｜".join(gm)))
+    em = data.get("em")
+    if em:
+        iv = em.get("iv")
+        iv_t = f"｜IV {iv * 100 if iv is not None and iv < 3 else (iv or 0):.1f}%" if iv is not None else ""
+        segs.append(("t", f"预期波动（UW 当天到期跨式隐含）：±${em['em']:.2f}（±{em['emp'] * 100:.2f}%）{iv_t}｜不是边界，实测极端波动比这个宽（见下面\"三条规律\"）"))
+    oi = data.get("oi")
+    if oi:
+        segs.append(("t", f"最大持仓（全部到期日合计 OI，现价±6% 内，UW {oi.get('date') or '日期不详'}）：{oi['tot'][0]:g}（Call {oi['tot'][1]:,.0f}／Put {oi['tot'][2]:,.0f}）"
+                          f"｜Call最大 {oi['call'][0]:g}（{oi['call'][1]:,.0f}）｜Put最大 {oi['put'][0]:g}（{oi['put'][1]:,.0f}）"))
+    x0 = ctx.get("x0")
+    scope = ctx.get("scope") or "0DTE"
+    if x0 and x0.get("ca") is not None:
+        exps = ctx.get("x0_exps") or []
+        inc = f"，含 {'、'.join(exps)}" if scope != "0DTE" and exps else ""
+        segs.append(("t", f"{scope}情况（UW 汇总{inc}｜当日累计，{hm(parse_iso(x0['fetched'])) if x0.get('fetched') else '时间不详'}）：买方权利金 Call {money(x0['ca'])}｜Put {money(x0['pa'])}"
+                          f"（CALL : PUT = {ratio_text(x0['ca'], x0['pa'])}）｜卖方 Call {money(x0['cb'])}｜Put {money(x0['pb'])}"))
+    else:
+        segs.append(("t", f"{scope}情况：数据不可用（UW 的 {scope} 买卖汇总这一刻没读到）"))
+    return segs
+
+
+def b2_prob_segs(ctx: dict, prob: dict, im: dict, dims: dict, trig: dict) -> list:
+    """量化概率判断：偏多 / 偏空 / 震荡的概率 + 推理依据 + 今天的关键触发价位和需要等待的结构确认信号。"""
+    cfg = ctx["cfg"]
+    bs = B2_BASE
+    segs = [("b", "【3 量化概率判断｜简报时刻→收盘】")]
+    b = prob["base"]
+    segs.append(("t", f"底数（样本数 {bs['n']} 个交易日，{bs['start']}～{bs['end']}，SPY 1分钟线）：收盘较 10:00 涨/跌 ≥{bs['thr']:g}% 算偏多/偏空，其间算震荡 → 实测 {bs['up']}/{bs['down']}/{bs['range']} 天"
+                      f"（{round(bs['up'] * 100.0 / bs['n'])}%/{round(bs['down'] * 100.0 / bs['n'])}%/{round(bs['range'] * 100.0 / bs['n'])}%）；"
+                      f"上下只差 {abs(bs['up'] - bs['down'])} 天、小于抽样误差（65 天样本的一个标准误约 ±6 个百分点），所以对称化成 {b[0]}/{b[1]}/{b[2]}。"
+                      "注意：这段时间 SPY 从约 753 跌到约 691，是一段下跌期，样本偏小、偏空，只当参照物。"))
+    rows = [f"· {txt}：多{du:+d} 空{dd:+d} 震{dr:+d}" for txt, du, dd, dr in prob["lines"]]
+    segs.append(("t", "盘面调整（每条幅度是我主观定的，未经历史校准；单位：百分点）：\n" + ("\n".join(rows) if rows else "没有足够的盘面数据可调整 → 直接用底数")))
+    a, f = prob["adj"], prob["final"]
+    segs.append(("t", f"合计调整 多{a[0]:+d} 空{a[1]:+d} 震{a[2]:+d}（每项上限 ±{B2_CAP_PP}）" + ("，已触顶" if prob["capped"] else "") + "；加到底数上再取整，合计 100。"))
+    segs.append(("b", f"→ 偏多 {f[0]}%｜偏空 {f[1]}%｜震荡 {f[2]}%（主观估计、未经校准、底数样本数 {bs['n']}；不是预测，是把盘面信息折成一个粗略倾向）"))
+    tl = []
+    for key, arrow, verb, word, nxt_w in (("up", "↑", "站上", "偏多", "再上一档"), ("down", "↓", "跌破", "偏空", "再下一档")):
+        a = trig[key]
+        if a:
+            tl.append(f"{arrow} {verb} {a[0][0]:.2f}（{a[0][1]}）并站稳 → {word}条件开始成立" + (f"；{nxt_w} {a[1][0]:.2f}（{a[1][1]}）" if len(a) > 1 else ""))
+    if not tl:
+        tl.append("触发价位：数据不可用（点位 / 现价不全）")
+    segs.append(("b", "关键触发价位"))
+    segs.append(("t", "\n".join(tl)))
+    segs.append(("t", f"需要等的结构确认：价格穿越 Flip 站稳 {cfg.flip_confirm_s:g} 秒、或突破 Call/Put Wall 站稳 {cfg.wall_confirm_s:g} 秒（本监控的确认口径）；"
+                      "同向的快速异动 / 资金流到位后才会发共振提醒；单一信号只当线索。"))
+    mk = {1: "▲", -1: "▼", 0: "—"}
+    segs.append(("t", f"三维共振检查（经验法则：≥3 维同向才算出手前提）：结构 {mk[dims['struct']]}｜订单流 {mk[dims['flow']]}｜跨资产 {mk[dims['inter']]}"
+                      + (f" → {dims['n']}/3 同向{'▲偏多' if dims['dir'] == 'up' else '▼偏空'}" if dims["dir"] in ("up", "down") else
+                         (" → 多空分歧" if dims["dir"] == "mixed" else " → 都没有明确方向"))
+                      + "\n（结构=价格相对 VWAP / 开盘区间；订单流=0–1 交易日到期买方 Call:Put 比 + Market Tide，盘中的大额主动扫单看 🐋 提醒；跨资产=上面的合计打分。阈值都是经验取值，未校准）"))
+    return segs
+
+
+def b2_next_event(ctx: dict, min_stars: int = 3):
+    """今天 now 之后第一个 ≥min_stars 的定时事件 → (时间, 星数, 名称) 或 None；以及 30 分钟内刚过去的最近一个 ≥min_stars 的事件。
+    同一时刻有好几项时挑星级最高的（2026-11-30 实测 10:00 同时有 ISM ★★★★、JOLTS ★★★、官员听证）；同星取日历里靠前的。"""
+    cal, now = ctx.get("cal"), ctx["now"]
+    if not cal or not cal.get("ok") or cal.get("date") != ctx["day"]:
+        return None, None
+    nxt = last = None
+    for ev in cal.get("events") or []:
+        t = parse_iso(ev.get("t"))
+        if t is None:
+            continue
+        n, _note = b2_event_stars(ev)
+        if n < min_stars:
+            continue
+        nm = short_speaker(ev["name"]) if b2_is_speaker(ev) else ev["name"][:36]
+        if t > now and (nxt is None or t < nxt[0] or (t == nxt[0] and n > nxt[1])):
+            nxt = (t, n, nm)
+        if now - timedelta(minutes=30) <= t <= now and (last is None or t > last[0] or (t == last[0] and n > last[1])):
+            last = (t, n, nm)
+    return nxt, last
+
+
+def b2_event_label(ctx: dict, ev, min_stars: int = 3) -> str:
+    """(时间, 星数, 名称) → 名称；同一时刻还有别的 ≥min_stars 的事件（按名称去重）就写成"名称 等 N 项"。"""
+    cal = ctx.get("cal") or {}
+    names = set()
+    for e in cal.get("events") or []:
+        if parse_iso(e.get("t")) == ev[0] and b2_event_stars(e)[0] >= min_stars:
+            names.add(e.get("name"))
+    return ev[2] + (f" 等 {len(names)} 项" if len(names) > 1 else "")
+
+
+def b2_top_event(ctx: dict, min_stars: int = 4):
+    """今天 now 之后星级最高（≥min_stars）的定时事件，同星取最早 → (时间, 星数, 名称) 或 None。"""
+    cal, now = ctx.get("cal"), ctx["now"]
+    if not cal or not cal.get("ok") or cal.get("date") != ctx["day"]:
+        return None
+    best = None
+    for ev in cal.get("events") or []:
+        t = parse_iso(ev.get("t"))
+        if t is None or t <= now:
+            continue
+        n, _note = b2_event_stars(ev)
+        if n < min_stars:
+            continue
+        if best is None or n > best[1] or (n == best[1] and t < best[0]):
+            best = (t, n, short_speaker(ev["name"]) if b2_is_speaker(ev) else ev["name"][:36])
+    return best
+
+
+def b2_comment_segs(ctx: dict, prob: dict, im: dict, trig: dict, dims: dict | None = None) -> list:
+    """白话点评：3–5 句，规则拼出来的（位置 / 数据公布时间点 / 跨资产 / 时段 / 缺口与不确定）。"""
+    now, data, P = ctx["now"], ctx["data"], ctx.get("P")
+    spy = (data.get("bars") or {}).get("SPY") or {}
+    early = ctx.get("early", False)
+    s = []
+    pos = []
+    if spy.get("vwap") and P:
+        pos.append(f"在 VWAP（{spy['vwap']:.2f}）{'之上' if P > spy['vwap'] else '之下'}")
+    if spy.get("orb_hi") is not None and P:
+        pos.append("开盘30分钟区间" + ("上方" if P > spy["orb_hi"] else ("下方" if P < spy["orb_lo"] else "内部")))
+    side = ctx.get("flip_side")
+    reg = ("现价在 Flip 之上（正Gamma），做市商倾向抑制波动、突破容易被拉回" if side == "above" else
+           ("现价在 Flip 之下（负Gamma），做市商倾向放大波动、破位容易走成趋势" if side == "below" else ""))
+    if P and (pos or reg):
+        chg = f"（较前收 {(P - ctx['prev']) / ctx['prev'] * 100.0:+.2f}%）" if ctx.get("prev") else ""
+        s.append(f"SPY {P:.2f}" + (f"（{ctx['P_src']}）" if ctx.get("P_src") else "") + f"{chg}" + ("，" + "、".join(pos) if pos else "") + ("；" + reg if reg else "") + "。")
+    nxt, last = b2_next_event(ctx)
+    top = b2_top_event(ctx)
+    ev = []
+    if last:
+        ev.append(f"{hm(last[0])} 的 {b2_event_label(ctx, last)}（{b2_stars(last[1])}）刚公布不久（UW 不给实际值，数字请看官方发布），影响还在消化、价格容易来回扫，先别追")
+    if nxt:
+        mins = int((nxt[0] - now).total_seconds() // 60)
+        ev.append(("接下来是 " if last else "接下来最该盯的是 ") + f"{hm(nxt[0])} 的 {b2_event_label(ctx, nxt)}（{b2_stars(nxt[1])}，约 {mins} 分钟后）"
+                  + ("" if last else "：公布前后几分钟价格常来回扫，先别追，等 5 分钟后看结构有没有确认"))
+    if top and not (nxt and top[0] == nxt[0] and top[2] == nxt[2]):
+        ev.append(f"今天后面最重的是 {hm(top[0])} 的 {top[2]}（{b2_stars(top[1])}）")
+    if ev:
+        s.append("；".join(ev) + "。")
+    else:
+        s.append("今天剩余时间没有 ★★★ 以上的定时数据，主要看结构和资金流。" if ctx.get("cal") and ctx["cal"].get("ok") else "经济日历没读到，请自己确认今天有没有重要数据。")
+    if im["n"] >= 3:
+        tone = "偏风险偏好" if im["score"] >= 2 else ("偏避险" if im["score"] <= -2 else "没有明显方向")
+        neg = [it[1] for it in im["items"] if it[2] is not None and it[2] < 0]
+        pos_ = [it[1] for it in im["items"] if it[2] is not None and it[2] > 0]
+        s.append(f"跨资产（{im['n']} 项有数据）合计 {im['score']:+d}，{tone}" + (f"；偏空的项目：{'、'.join(neg)}" if neg else "") + (f"；偏多的项目：{'、'.join(pos_)}" if pos_ else "") + "。")
+    else:
+        s.append("跨资产数据不足（可用项目少于 3 项），这一维不参与判断。")
+    w = b2_window(now.astimezone(ET).time(), early)
+    if w.startswith("早盘黄金"):
+        s.append(f"现在是{w}（经验法则：流动性最好、最容易走出右侧趋势），之后 11:30–13:30 是午盘低效区，不追单腿期权。")
+    elif w:
+        s.append(f"现在是{w}（经验法则的时段划分）。")
+    u, d, r = prob["final"]
+    tail = "真正的出手依据还是上面的触发价位 + 结构确认，没有确认就观察。"
+    if dims and dims.get("dir") in ("up", "down") and b2_lean(prob["final"]) == "range":
+        why = "、".join(x[0] for x in prob["lines"] if x[3] > 0)
+        nd = dims.get("n") or 0
+        head = "三个维度都" if nd >= 3 else f"三个维度里有 {nd} 个"                    # 只有 1–2 维同向时不能写成"三个维度都"
+        tail = f"{head}{'偏多' if dims['dir'] == 'up' else '偏空'}，但「震荡」仍最高" + (f"——原因：{why}" if why else "") + "；所以先等价格走出开盘区间 / 站稳触发价位再谈追。"
+    s.append(f"概率上偏多 {u}%、偏空 {d}%、震荡 {r}%，这是主观估计、不是预测；{tail}")
+    segs = [("b", "【4 白话点评】"), ("t", "\n".join(s))]
+    gaps = ctx.get("gaps") or []
+    if gaps:
+        segs.append(("t", "缺失：" + "、".join(gaps[:6]) + ("等" if len(gaps) > 6 else "") + "，相关判断已排除、不拿旧数据顶替。"))
+    return segs
+
+
+def b2_rules_segs(ctx: dict, levels: list) -> list:
+    """出手纪律（来自你给的文档，经验法则、没有用本程序数据验证）+ 三条"物理定律"的实测强度（65 个交易日 SPY 1 分钟线）。"""
+    spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+    L = B2_LAWS
+    vw = f"VWAP {spy['vwap']:.2f}" if spy.get("vwap") else "VWAP"
+    lo = f"开盘区间低 {spy['orb_lo']:.2f}" if spy.get("orb_lo") is not None else "开盘区间低"
+    hi = f"开盘区间高 {spy['orb_hi']:.2f}" if spy.get("orb_hi") is not None else "开盘区间高"
+    segs = [("b", "【出手纪律·经验法则（来自你给的文档，非建议）】")]
+    segs.append(("t", f"· 时段：早盘 9:30–10:45 最好；11:30–13:30 午盘低效区不买单腿；14:30–15:50 尾盘窗口（注意：本程序 65 天实测尾盘 |涨跌| 只有午盘的 {L['u_late']:.2f} 倍，波动没有放大，只是成交更挤，见下）。\n"
+                      f"· 止损看标的位，不看期权亏损 %：多单跌破 {vw} 或关键 5 分钟 K 线低点（参考：{lo}）就走；空单站上 {vw} 或关键 5 分钟 K 线高点（参考：{hi}）就走。\n"
+                      "· 止盈：盈利 25–30% 先平 50–70%，余仓止损上移到成本；动能停滞（3 根 1 分钟不创新高 / 新低）就走。\n"
+                      "· 合约：追突破用 Δ0.40–0.55；不碰 Δ<0.15 的彩票单（FOMC / CPI 暴雷这类波动率扩张时刻除外）。"))
+    segs.append(("b", f"【三条规律·实测强度（{B2_BASE['n']} 个交易日 SPY 1分钟线，{L['n']:,} 个 1 分钟涨跌）】"))
+    clus = ""
+    if spy.get("orb_hi") is not None and spy.get("orb_lo") is not None and spy.get("open"):
+        r30p = (spy["orb_hi"] - spy["orb_lo"]) / spy["open"] * 100.0
+        k = 0 if r30p < L["r30_t1"] else (1 if r30p < L["r30_t2"] else 2)
+        rest = L["rest"]
+        clus = (f"今天开盘30分钟振幅 {r30p:.2f}%，落在样本的「{('偏小', '中间', '偏大')[k]}档」（样本三分位 {L['r30_t1']:.2f}% / {L['r30_t2']:.2f}%）；样本里同一档的日子，10:00 到收盘这段的最高-最低差平均 {rest[k]:.2f}%"
+                f"（三档依次 {rest[0]:.2f}% / {rest[1]:.2f}% / {rest[2]:.2f}%；两者相关系数 {L['r30_corr']:.2f}，65 天样本的 95% 区间约 0.34–0.69）。")
+    segs.append(("t", f"1 肥尾（幂律）：单分钟涨跌超过 4σ 的占 {L['p4']:.2f}%，正态分布只应有 {L['p4_normal']:.4f}%（约 {L['x4']} 倍）；峰值厚度（峰度）{L['kurt']:.1f}，正态 = 3 → "
+                      "极端波动比直觉多得多：止损留余量，别把\"预期波动\"当边界。\n"
+                      f"2 波动聚集：去掉日内节奏后，|1分钟涨跌| 的自相关 1 分钟滞后 {L['acf1']:.2f}、30 分钟 {L['acf30']:.2f}、60 分钟 {L['acf60']:.2f}；日振幅隔天自相关 {L['acf_day']:.2f} → 大波动后面更可能还是大波动。" + clus + "\n"
+                      f"3 日内 U 型：开盘半小时 |涨跌| 是午盘的 {L['u_open']:.2f} 倍、成交量 {L['u_open_vol']:.2f} 倍；14:30–15:30 |涨跌| {L['u_late']:.2f} 倍、成交量 {L['u_late_vol']:.2f} 倍"
+                      "（波动没有放大，只有成交更挤）。结论：开盘最躁动是实锤；\"尾盘 gamma 挤压\"在这段样本里没看到波动放大，不拿它当证据。"))
+    segs.append(("t", "说明：以上规律用同一段 65 天样本测的（偏下跌期、样本小），只说明\"现象存在及强弱\"，不预测方向。" + DISCLAIMER))
+    return segs
+
+
+def b2_sections(ctx: dict) -> dict:
+    """按固定顺序生成所有"节"；某一节出错只影响那一节（写一行说明），其它照发。返回 {"sections": [(key, segs)], "prob", "im", "lean", "trig"}。"""
+    out_secs = []
+    data, P = ctx["data"], ctx.get("P")
+    spy = (data.get("bars") or {}).get("SPY") or {}
+    im = b2_intermarket(data, ctx["now"].timestamp())
+    levels = b2_levels(ctx)
+    flip = ctx.get("flip")
+    if flip is None:
+        flip = (ctx.get("prim") or {}).get("flip")
+    px = P if P is not None else None
+    prob = b2_probability(px, spy.get("vwap"), spy.get("orb_hi"), spy.get("orb_lo"), flip, im)
+    td_ = data.get("tide")
+    if td_ and ctx["now"].timestamp() - (td_.get("last_t") or 0) > 1200.0:        # Tide 最新一点超过 20 分钟 = 过旧，订单流维度不用它（和跨资产打分的口径一致）
+        td_ = None
+    dims = b2_dims(px, spy.get("vwap"), spy.get("orb_hi"), spy.get("orb_lo"), ctx.get("x0"), td_, im)
+    trig = b2_triggers(levels, px)
+    rows, missing = b2_data_rows(ctx)
+    ctx = dict(ctx, gaps=missing + [it[1] for it in im["items"] if it[2] is None and it[0] in ("QQQ", "SMH", "HYG", "TIDE")])
+
+    def add(key, fn):
+        try:
+            out_secs.append((key, fn()))
+        except Exception as e:  # noqa: BLE001
+            out_secs.append((key, [("t", f"⚠ 简报的「{key}」这一节生成出错（{type(e).__name__}），其余部分不受影响。")]))
+
+    add("数据表", lambda: b2_data_segs(ctx))
+    add("三剑客", lambda: b2_three_segs(ctx, im))
+    add("日历", lambda: b2_cal_segs(ctx))
+    add("财报新闻", lambda: b2_earn_news_segs(ctx))
+    add("期权结构", lambda: b2_struct_segs(ctx, levels))
+    add("概率", lambda: b2_prob_segs(ctx, prob, im, dims, trig))
+    add("点评", lambda: b2_comment_segs(ctx, prob, im, trig, dims))
+    add("纪律与规律", lambda: b2_rules_segs(ctx, levels))
+    return {"sections": out_secs, "prob": prob, "im": im, "lean": b2_lean(prob["final"]), "trig": trig, "dims": dims, "ctx": ctx}
+
+
+def b2_summary_segs(ctx: dict, res: dict, n_msgs: int) -> list:
+    """响铃的 3 行摘要（取代手机推送）：①价格 ②概率 ③下一个重点 + 触发位。"""
+    cfg, now, P = ctx["cfg"], ctx["now"], ctx.get("P")
+    u, d, r = res["prob"]["final"]
+    chg = f"（{(P - ctx['prev']) / ctx['prev'] * 100.0:+.2f}%）" if (P is not None and ctx.get("prev")) else ""
+    nxt, last = b2_next_event(ctx)
+    ev = f"{hm(nxt[0])} {b2_event_label(ctx, nxt)}（{b2_stars(nxt[1])}）" if nxt else ("今天没有 ★★★ 以上的后续数据" if ctx.get("cal") and ctx["cal"].get("ok") else "日历数据不可用")
+    if last:
+        ev = f"刚过 {hm(last[0])} {b2_event_label(ctx, last)}（{b2_stars(last[1])}），接着 " + ev if nxt else f"刚过 {hm(last[0])} {b2_event_label(ctx, last)}（{b2_stars(last[1])}）"
+    trig = res["trig"]
+    tg = []
+    if trig["up"]:
+        tg.append(f"站上 {trig['up'][0][0]:.2f} 偏多")
+    if trig["down"]:
+        tg.append(f"跌破 {trig['down'][0][0]:.2f} 偏空")
+    thin = not res["prob"]["lines"]
+    return [("b", f"🌅 {cfg.symbol} 简报 · {hm(now)} ET｜" + (f"{P:.2f}{chg}" + ("（5分钟线）" if ctx.get("P_src") else "") if P is not None else "现价不可用")),
+            ("t", f"倾向（主观估计、未校准）：偏多 {u}%｜偏空 {d}%｜震荡 {r}%" + ("（⚠ 盘面数据缺失，这只是历史底数，不含今天的信息）" if thin else "")),
+            ("t", f"下一个重点：{ev}" + (("｜" + "、".join(tg)) if tg else "") + f"｜详情见后面 {n_msgs} 条静音消息")]
+
+
+def b2_pack(cfg: Cfg, ctx: dict, res: dict, limit: int = 3500) -> list:
+    """把各节按固定顺序打包成几条消息，每条渲染后不超过 limit 个字符（不拆开任何一节）。返回文本列表（HTMLText 或纯文字）。"""
+    html = cfg.fmt_v2
+    groups, cur, cur_len = [], [], 0
+    for _key, segs in res["sections"]:
+        ln = len(render_segs(segs, html=html)) + 1
+        if cur and cur_len + ln > limit - 160:                 # 160 = 标题行 + 余量
+            groups.append(cur)
+            cur, cur_len = [], 0
+        cur.append(segs)
+        cur_len += ln
+    if cur:
+        groups.append(cur)
+    n = len(groups)
+    out = []
+    for i, g in enumerate(groups, 1):
+        segs = [("b", f"🗞 {cfg.symbol} {hm(ctx['now'])} 简报（{i}/{n}）· {hm(ctx['now'])} ET（静音）")]
+        for sg in g:
+            segs.extend(sg)
+        txt = render_segs(segs, html=html)
+        out.append(HTMLText(txt) if html else txt)
+    return out
 
 
 # ----------------------------------------------------------------------------
@@ -1268,7 +2923,7 @@ class Engine:
         self.s.setdefault("journal", [])        # 兼容旧状态文件（STATE_VERSION 不变）
         self.s.setdefault("day_px", [])
         for k, v in (("rng", {}), ("act", None), ("cal", None), ("pre", []),        # 第三批新增字段：旧状态文件里没有 → 补默认值
-                     ("shadow", {"log": [], "last": {}}), ("shadow_cum", {"days": []})):
+                     ("shadow", {"log": [], "last": {}}), ("shadow_cum", {"days": []}), ("b2", None)):
             self.s.setdefault(k, v)
         self.new_events: list = []
         self.view: dict = {}
@@ -1686,7 +3341,7 @@ class Engine:
             f["items"].append({k: it.get(k) for k in ("t", "sign", "side", "prem", "type", "strike", "dte", "rule", "iv", "delta", "multileg")})
             if it["prem"] >= cfg.print_min:                      # 全天累计：买/卖 × Call/Put（面板与收盘摘要用）
                 mix_add(f.setdefault("day_mix", {}), it.get("type"), it.get("side"), it["prem"])
-                if cfg.flow_v2 and self.clean0(it):              # 0DTE 大单当日累计（UW 汇总读不到时的过渡口径）+ 最近几笔
+                if cfg.flow_v2 and self.clean_w(it):             # 0DTE（+下一个交易日到期）大单当日累计（UW 汇总读不到时的过渡口径）+ 最近几笔
                     mix_add(f.setdefault("day0", {}), it.get("type"), it.get("side"), it["prem"])
                     l0 = f.setdefault("last0", [])
                     l0.append({"t": it["t"], "side": it.get("side"), "type": it.get("type"), "strike": it.get("strike"),
@@ -1694,11 +3349,11 @@ class Engine:
                     f["last0"] = l0[-6:]
             fresh = (now_u - it["tdt"]).total_seconds() <= 600
             if cfg.whale_0dte_only:
-                if fresh and self.is_whale(it):                  # 只看当天到期（0DTE）的巨额单；远期合约不推
+                if fresh and self.is_whale(it):                  # 巨额单：只看买方、今天或下一个交易日到期（开关见 WHALE_BUY_ONLY / WHALE_MAX_DTE）；远期合约不推
                     d = {1: "up", -1: "down"}.get(it["sign"])
                     self.add_event(now, "mega", d, self.describe_print_v2(it), P, prem=it["prem"], side=it.get("side"),
                                    typ=it.get("type"), strike=it.get("strike"), dte=it.get("dte"), delta=it.get("delta"),
-                                   iv=it.get("iv"), tt=it["t"], rule=it.get("rule"))
+                                   iv=it.get("iv"), tt=it["t"], rule=it.get("rule"), tag=self.exp_tag(it))
             elif fresh and it["prem"] >= cfg.mega_min:
                 d = {1: "up", -1: "down"}.get(it["sign"])
                 self.add_event(now, "mega", d, self.describe_print(it, now), P, prem=it["prem"])
@@ -1762,16 +3417,57 @@ class Engine:
         dl = it.get("delta")
         return it.get("dte") == 0 and not it.get("multileg") and not (dl is not None and abs(dl) >= self.cfg.bt_deep)
 
+    def whale_dte(self, it):
+        """到期日距今的"交易日数"：优先用 parse_flow 算好的 tdte（CALENDAR_GUARD 打开时休市日不算）；没有就退回日历天数 dte。"""
+        t = it.get("tdte")
+        return t if t is not None else it.get("dte")
+
+    def clean_w(self, it) -> bool:
+        """资金块"过渡口径"计入的大单：到期日在 WHALE_MAX_DTE 个交易日内、不是多腿组合单、不是深实值。WHALE_MAX_DTE=0 时与 clean0 完全相同。"""
+        d, dl = self.whale_dte(it), it.get("delta")
+        return d is not None and 0 <= d <= self.cfg.whale_max_dte and not it.get("multileg") and not (dl is not None and abs(dl) >= self.cfg.bt_deep)
+
     def is_whale(self, it) -> bool:
-        """0DTE 巨额单：当天到期、单笔 ≥ WHALE_0DTE_MIN、不是多腿组合单（多腿里的一条腿不代表整体方向）。"""
-        return it.get("dte") == 0 and not it.get("multileg") and it["prem"] >= self.cfg.whale_min
+        """巨额单：到期日在 WHALE_MAX_DTE 个交易日内（默认 1 = 今天或下一个交易日）、单笔 ≥ WHALE_0DTE_MIN、不是多腿组合单（多腿里的一条腿不代表整体方向）；
+        WHALE_BUY_ONLY 打开时还必须是买方（成交在 ask 侧）的 Call 或 Put —— 卖方、买卖不明的不算。两个开关都设 0 = 11/22 的旧规则（只看当天到期、卖方也算）。"""
+        cfg = self.cfg
+        d = self.whale_dte(it)
+        if d is None or d < 0 or d > cfg.whale_max_dte or it.get("multileg") or it["prem"] < cfg.whale_min:
+            return False
+        if cfg.whale_buy_only and not (it.get("side") == "ask" and it.get("type") in ("call", "put")):
+            return False
+        return True
+
+    def flow_scope(self) -> str:
+        """资金块 / 巨额单的到期范围文字：只看当天 = "0DTE"；否则 "0–1交易日到期"。"""
+        n = self.cfg.whale_max_dte
+        return "0DTE" if n <= 0 else f"0–{n}交易日到期"
+
+    def exp_tag(self, it) -> str:
+        """到期标签：当天到期 = "0DTE"；之后的写成"1DTE 12/01"，跨周末 / 休市时再注明星期（"1DTE 11/30（周一）"）。"""
+        d = self.whale_dte(it)
+        if d is None:
+            return "DTE?"
+        if d == 0:
+            return "0DTE"
+        md = wk = ""
+        ex = it.get("expiry")
+        if ex:
+            try:
+                ed = date.fromisoformat(str(ex)[:10])
+                md = f" {ed.month:02d}/{ed.day:02d}"
+                if it.get("dte") is not None and it["dte"] != d:
+                    wk = f"（周{'一二三四五六日'[ed.weekday()]}）"
+            except ValueError:
+                pass
+        return f"{d}DTE{md}{wk}"
 
     def describe_print_v2(self, it) -> str:
         side = {"ask": "BUY", "bid": "SELL"}.get(it.get("side"), "MIX")
         strike = f"{it['strike']:g}" if it.get("strike") is not None else "?"
         how = {"ask": "主动买入(ask侧)", "bid": "主动卖出(bid侧)"}.get(it.get("side"), "买卖混合")
         bias = {1: "偏多", -1: "偏空", 0: "方向不明"}[it.get("sign", 0)]
-        return f"0DTE {side} {(it.get('type') or '?').upper()} {strike} {money(it['prem'])}｜{how}→{bias}"
+        return f"{self.exp_tag(it)} {side} {(it.get('type') or '?').upper()} {strike} {money(it['prem'])}｜{how}→{bias}"
 
     def describe_print(self, it, now) -> str:
         dte = it.get("dte")
@@ -2141,14 +3837,16 @@ class Engine:
         if cfg.flow_v2:
             x0 = self.x0_view(now)
             if x0:
-                segs.append(("b", "【资金】0DTE 当日累计（UW 汇总）"))
+                exps = [f"{x[5:7]}/{x[8:10]}" for x in (x0.get("expiries") or []) if isinstance(x, str) and len(x) >= 10]
+                inc = f"｜含 {'、'.join(exps)}" if cfg.whale_max_dte > 0 and exps else ""      # 窗口版：写明实际计入了哪几个到期日
+                segs.append(("b", f"【资金】{self.flow_scope()} 当日累计（UW 汇总{inc}）"))
                 segs.append(("pre", [f"{'':<5}{'CALL':>9}{'PUT':>9}",
                                      f"{'BUY':<5}{money(x0['ca']):>9}{money(x0['pa']):>9}",
                                      f"{'SELL':<5}{money(x0['cb']):>9}{money(x0['pb']):>9}"]))
                 segs.append(("t", f"买方比 CALL : PUT = {ratio_text(x0['ca'], x0['pa'])}"))
             else:
                 day0 = f.get("day0") or {}
-                segs.append(("b", f"【资金】0DTE 大单当日累计（单笔≥{money(cfg.print_min)}｜过渡口径）"))
+                segs.append(("b", f"【资金】{self.flow_scope()} 大单当日累计（单笔≥{money(cfg.print_min)}｜过渡口径）"))
 
                 def cell(k):
                     m = day0.get(k)
@@ -2159,7 +3857,7 @@ class Engine:
                                          f"{'BUY':<5}{cell('buy_call'):>12}{cell('buy_put'):>12}",
                                          f"{'SELL':<5}{cell('sell_call'):>12}{cell('sell_put'):>12}"]))
                 else:
-                    segs.append(("t", "今日暂无符合条件的 0DTE 大单（括号内是笔数）"))
+                    segs.append(("t", f"今日暂无符合条件的 {self.flow_scope()} 大单（括号内是笔数）"))
                 if tide and tide.get("ncp_win") is not None:
                     segs.append(("t", f"近{cfg.tide_window_min:.0f}分钟全到期净额：Call净 {money(tide['ncp_win'], True)}｜Put净 {money(tide['npp_win'], True)}"
                                       f"｜CALL : PUT = {ratio_text(tide['ncp_win'], tide['npp_win'])}（全到期净额·过渡口径）"))
@@ -2217,11 +3915,19 @@ class Engine:
                 segs.append(("t", "✗ 暂无同向动量信号：" + self.mom_status_text(P)))
         return segs
 
-    def v2_build(self, now, P, title, verdict, d=None, extra=None, blocks=("struct", "flow", "mom")):
-        """统一版面：第 1 行标题、第 2 行一句话结论（手机锁屏预览只显示这两行）、第 3 行起五点位梯子，然后结构 / 资金 / 动量三块。"""
+    def v2_build(self, now, P, title, verdict, d=None, extra=None, blocks=("struct", "flow", "mom"), ctx=False, ctx_d=None):
+        """统一版面：第 1 行标题、第 2 行一句话结论（手机锁屏预览只显示这两行）、第 3 行起五点位梯子，然后结构 / 资金 / 动量三块。
+        ctx=True（共振 / 巨额单 / 快速异动 / 结构事件）：梯子后面多一行"情境"（CTX_TAGS 开关）。"""
         segs = [("b", title), ("t", verdict), ("pre", self.ladder_lines(P))]
         if extra:                                   # 补充说明放在梯子后面：第 1、2 行永远是标题 + 结论，第 3 行起永远是梯子
             segs.extend(extra)
+        if ctx and self.cfg.ctx_tags:
+            try:
+                cl = self.ctx_line(now, P, ctx_d)
+            except Exception:  # noqa: BLE001  情境只是附加信息：出错就不显示
+                cl = ""
+            if cl:
+                segs.append(("t", cl))
         if "struct" in blocks:
             segs.extend(self.v2_struct_segs(now, P, d))
         if "flow" in blocks:
@@ -2256,15 +3962,16 @@ class Engine:
             # 反向共振出现时旧信号被直接取代（不会再有"转弱/失效"提醒）：在这条提醒里说明，不另发消息
             extra.append(("t", f"↩ 上一个{dir_label(run['dir'])}信号（{hm(parse_iso(run['start']))} 起 {run['start_price']:.2f}→{P:.2f}，"
                                f"{pct_change(P, run['start_price']):+.2f}%）已被这次反向共振取代"))
-        return self.v2_build(now, P, self.conf_title(now, d, count, kind), verdict, d=d, extra=extra)
+        return self.v2_build(now, P, self.conf_title(now, d, count, kind), verdict, d=d, extra=extra, ctx=True, ctx_d=d)
 
     def build_whale(self, now, P, e):
         cfg = self.cfg
+        tag = e.get("tag") or "0DTE"                      # 到期标签：0DTE / 1DTE 12/01 …（旧状态里没有 tag 就当 0DTE）
         if not cfg.fmt_v2:
-            return self.build_simple(now, P, "🐋", f"{cfg.symbol} 0DTE 巨额单", e["text"])
+            return self.build_simple(now, P, "🐋", f"{cfg.symbol} {tag} 巨额单", e["text"])
         d, buy = e["dir"], e.get("side") == "ask"
         lab = dir_label(d) if d in ("up", "down") else "方向不明"
-        head = f"🐋 {cfg.symbol} 0DTE 巨额单{'' if buy else '（卖出）'} {lab} · {hm(now)} ET"
+        head = f"🐋 {cfg.symbol} {tag} 巨额单{'' if buy else '（卖出）'} {lab} · {hm(now)} ET"
         g = []
         if e.get("delta") is not None:
             g.append(f"Δ{e['delta']:+.2f}")
@@ -2272,7 +3979,7 @@ class Engine:
             iv = e["iv"] * 100 if e["iv"] < 3 else e["iv"]
             g.append(f"IV {iv:.1f}%")
         verdict = e["text"] + f"｜现价 {P:.2f}" + (("｜" + " ".join(g)) if g else "")
-        return self.v2_build(now, P, head, verdict)
+        return self.v2_build(now, P, head, verdict, ctx=True, ctx_d=(d if d in ("up", "down") else None))
 
     def build_fastmove(self, now, P, e):
         cfg = self.cfg
@@ -2283,7 +3990,7 @@ class Engine:
         verdict = (f"{cfg.fm_window_min:.0f}分钟 {e['move']:+.2f}（{e['ref']:.2f}→{P:.2f}）"
                    + (f"｜自 {hm(parse_iso(e['first_t']))} 首次累计 {e['cum']:+.2f}" if n >= 2 else "") + f"｜门槛 ±{e['thr']:.2f}"
                    + (f"｜承接 {hm(parse_iso(e['from_pre']))} 的预备（领先 {e['lead']:.1f} 分钟）" if e.get("from_pre") else ""))
-        return self.v2_build(now, P, head, verdict)
+        return self.v2_build(now, P, head, verdict, ctx=True, ctx_d=d)
 
     def build_struct(self, now, P, e):
         cfg = self.cfg
@@ -2306,7 +4013,7 @@ class Engine:
             parts.append(e["text"])
         else:
             parts.append("单一信号，动量 / 资金同向时会另发共振")
-        return self.v2_build(now, P, head, "｜".join(parts))
+        return self.v2_build(now, P, head, "｜".join(parts), ctx=True, ctx_d=d)
 
     def build_weak(self, now, P, run):
         cfg = self.cfg
@@ -2416,7 +4123,8 @@ class Engine:
             parts.append(f"资金流{hm(t['last'])}")
         x0 = self.x0_view(now)                       # 只有资金块真正在用（当天数据、5 分钟内取到）时才标注，过期的不冒充
         if x0 and x0.get("fetched"):
-            parts.append(f"0DTE汇总{hm(parse_iso(x0['fetched']))}")
+            n0 = self.cfg.whale_max_dte
+            parts.append(f"{'0DTE' if n0 <= 0 else f'0–{n0}日'}汇总{hm(parse_iso(x0['fetched']))}")
         return "数据时间(ET)：" + " · ".join(parts) if parts else ""
 
     def build_close_digest_v2(self, now):
@@ -2619,7 +4327,11 @@ class Engine:
         cal = self.s.get("cal")
         if not cal or not cal.get("ok") or cal.get("date") != self.s["date"]:
             return None
-        lo, hi = parse_hhmm(self.cfg.win_start), parse_hhmm(self.cfg.win_end)
+        try:
+            hi = session_close_time(date.fromisoformat(str(self.s["date"])[:10]), self.cfg)    # 提前收盘日（13:00）：13:05 以后的事件不算盘中事件
+        except ValueError:
+            hi = parse_hhmm(self.cfg.win_end)
+        lo = parse_hhmm(self.cfg.win_start)
         out = []
         for ev in cal.get("events") or []:
             t = parse_iso(ev.get("t"))
@@ -2685,6 +4397,10 @@ class Engine:
             prim = v.get("prim") or {}
             lv = [f"{nm} {prim[k]:.2f}" for k, nm in (("flip", "Flip"), ("call", "Call Wall"), ("put", "Put Wall"), ("magnet", "磁吸")) if prim.get(k) is not None]
             segs.append(("t", "点位：" + ("｜".join(lv) if lv else "暂时读不到") + "（价格暂时读不到，所以没有距离）"))
+        d_et = now.astimezone(ET).date()
+        if cfg.cal_guard and d_et in NYSE_EARLY_CLOSE:
+            segs.append(("t", f"⏰ 今天提前收盘（{NYSE_EARLY_CLOSE[d_et]}）：美股 13:00 ET 收盘，监控 {session_close_time(d_et, cfg):%H:%M} 结束，"
+                              f"收盘摘要约 {digest_time(d_et, cfg):%H:%M}；午后的事件今天不适用。"))
         segs.append(("b", "【今天盘中的定时事件】ET｜UW 经济日历"))
         segs.extend(("t", ln) for ln in self.brief_event_lines(now))
         segs.append(("b", "【今天怎么用】"))
@@ -2735,6 +4451,105 @@ class Engine:
         if not self.once_per_day("brief"):
             return
         self.queue_push(now, "brief", self.build_brief(now, P, late), silent=True)
+
+    # ---------- 第四批·阶段 2：10:00 简报 + 提醒里的"情境"一行 ----------
+    def b2_ctx(self, now, P):
+        """简报的全部输入：当天取到的数据（s["b2"]["data"]）+ 引擎里已有的点位 / 日历 / 活跃度 / 0DTE 汇总（不另外取数）。"""
+        s, cfg, v = self.s, self.cfg, self.view
+        b2 = s.get("b2") if isinstance(s.get("b2"), dict) else {}
+        data = b2.get("data") or {}
+        d_et = now.astimezone(ET).date()
+        prev = prev_d = prev_src = None
+        rng = s.get("rng") or {}
+        for want_bars in (True, False):                              # 前收：先找 1 分钟线算出来的前一交易日收盘（src=bars），再退到别的存档
+            for dd in prev_weekdays(d_et, 7):
+                r = rng.get(dd.isoformat())
+                if isinstance(r, dict) and r.get("c") and (r.get("src") == "bars" or not want_bars):
+                    prev, prev_d, prev_src = float(r["c"]), dd.isoformat(), "档"
+                    break
+            if prev is not None:
+                break
+        if prev is None:
+            sp = (data.get("bars") or {}).get("SPY") or {}
+            if sp.get("prev"):
+                prev, prev_d, prev_src = sp["prev"], sp.get("prev_d"), "U"
+        ts = (v.get("q") or {}).get("ts")
+        p_ts, p_src = (ts.timestamp() if ts else None), None
+        if P is None:                                               # 实时报价读不到：退回 5 分钟线最新一根的收盘价（10 分钟内才用），并在简报里注明"不是实时报价"
+            sm = (data.get("bars") or {}).get("SPY") or {}
+            if sm.get("last") is not None and now.timestamp() - (sm.get("last_t") or 0) <= 600.0:
+                P, p_ts, p_src = sm["last"], sm.get("last_t"), "5分钟线收盘价，不是实时报价"
+        zone = s["zone"].get("last")
+        x0 = self.x0_view(now)
+        exps = [f"{x[5:7]}/{x[8:10]}" for x in ((x0 or {}).get("expiries") or []) if isinstance(x, str) and len(x) >= 10]
+        return {"cfg": cfg, "now": now, "day": d_et.isoformat(), "early": bool(cfg.cal_guard and d_et in NYSE_EARLY_CLOSE), "P": P,
+                "P_ts": p_ts, "P_src": p_src, "data": data, "prev": prev, "prev_d": prev_d, "prev_src": prev_src,
+                "prim": v.get("prim") or {}, "flip": zone["center"] if zone else None, "flip_side": s["zone"].get("side"), "greek": s.get("greek"),
+                "x0": x0, "scope": self.flow_scope(), "x0_exps": exps, "act": s.get("act"), "cal": s.get("cal")}
+
+    def build_brief2(self, now, P):
+        """→ (响铃摘要文本, [详细消息文本…], lean)。详细消息按固定顺序：数据表 / 三剑客 / 日历 / 财报新闻 / 期权结构 / 概率 / 点评 / 纪律与规律。"""
+        cfg = self.cfg
+        res = b2_sections(self.b2_ctx(now, P))
+        msgs = b2_pack(cfg, res["ctx"], res)
+        summ = render_segs(b2_summary_segs(res["ctx"], res, len(msgs)), html=cfg.fmt_v2)
+        return (HTMLText(summ) if cfg.fmt_v2 else summ), msgs, {"d": res["lean"], "p": list(res["prob"]["final"]), "at": hm(now)}
+
+    def maybe_brief2(self, now, P):
+        """10:00 简报：数据由 Fetcher.ensure_brief2 取好（存在 s["b2"]["data"]），这里在 BRIEF2_AT～BRIEF2_UNTIL 之间、今天还没发过时发出：
+        先一条响铃的 3 行摘要，再几条静音的详细消息。生成出错只发一条静音的说明，不影响其它功能。"""
+        cfg, s = self.cfg, self.s
+        b2 = s.get("b2")
+        if not cfg.brief2 or not isinstance(b2, dict) or b2.get("sent") or b2.get("day") != s["date"] or b2.get("data") is None:
+            return
+        if not (parse_hhmm(cfg.brief2_at) <= now.astimezone(ET).time() < parse_hhmm(cfg.brief2_until)):
+            return
+        if not self.once_per_day("brief2"):
+            return
+        b2["sent"] = True
+        try:
+            summ, msgs, lean = self.build_brief2(now, P)
+        except Exception as e:  # noqa: BLE001
+            log(f"10:00 简报生成出错：{type(e).__name__}: {safe(e)}")
+            self.queue_push(now, "notice", f"⚠ {cfg.symbol} 10:00 简报生成出错（{type(e).__name__}），今天跳过；其它功能不受影响。请把 Actions 日志发给我排查。", silent=True)
+            return
+        b2["lean"] = lean
+        self.queue_push(now, "brief2s", summ, silent=not cfg.brief2_loud)
+        for m in msgs:
+            self.queue_push(now, "brief2", m, silent=True)
+
+    def ctx_line(self, now, P, d=None) -> str:
+        """提醒里的"情境"一行：时段（经验法则）｜现价在 Flip 上 / 下（正 / 负 Gamma）｜临近的 ≥★★★ 数据公布｜今天 10:00 简报的倾向。只用已有的数据，不增加接口调用。"""
+        cfg, s = self.cfg, self.s
+        parts = []
+        t = now.astimezone(ET)
+        w = b2_window(t.time(), bool(cfg.cal_guard and t.date() in NYSE_EARLY_CLOSE))
+        if w:
+            parts.append(w)
+        side = (s.get("zone") or {}).get("side")
+        if side == "above":
+            parts.append("Flip上方·正Gamma（倾向抑制波动，突破易被拉回）")
+        elif side == "below":
+            parts.append("Flip下方·负Gamma（倾向放大波动，破位易走趋势）")
+        cal = s.get("cal")
+        if cal and cal.get("ok") and cal.get("date") == s["date"]:
+            for ev in cal.get("events") or []:
+                et = parse_iso(ev.get("t"))
+                if et is None:
+                    continue
+                n, _note = b2_event_stars(ev)
+                dm = (et - now).total_seconds() / 60.0
+                if n >= 3 and -5 <= dm <= 10:
+                    nm = short_speaker(ev["name"]) if b2_is_speaker(ev) else ev["name"][:30]
+                    parts.append(f"⚠ {hm(et)} {nm}（{b2_stars(n)}）{'前' if dm > 0 else '后'}几分钟价格易来回扫")
+                    break
+        lean = (s.get("b2") or {}).get("lean") if isinstance(s.get("b2"), dict) else None
+        if lean and lean.get("d") in ("up", "down", "range"):
+            rel = ""
+            if d in ("up", "down") and lean["d"] in ("up", "down"):
+                rel = "（同向）" if d == lean["d"] else "（相反）"
+            parts.append(f"{lean.get('at') or ''}简报倾向{ {'up': '偏多', 'down': '偏空', 'range': '震荡'}[lean['d']] }{rel}")
+        return ("🧭 情境：" + "｜".join(parts)) if parts else ""
 
     def pre_open(self, now, snap):
         """开盘前（BRIEF_FROM～开盘）的一个周期：不做信号评估，只在 BRIEF_AT 之后发一次盘前简报。"""
@@ -2971,7 +4786,7 @@ class Engine:
             tot = self.shadow_cum_totals()
         except Exception:  # noqa: BLE001  统计出错不能影响收盘摘要
             return []
-        names = (("pre", "预备（静音提醒）"), ("lvl", "靠近 Flip / 墙位（仅记录）"), ("whale", "0DTE 巨额单（仅记录）"), ("flow", "资金流异动（仅记录）"))
+        names = (("pre", "预备（静音提醒）"), ("lvl", "靠近 Flip / 墙位（仅记录）"), ("whale", f"{self.flow_scope()} 巨额单（仅记录）"), ("flow", "资金流异动（仅记录）"))
         H = f"{cfg.pre_hit_min:.0f}"
         segs = [("b", "【预备与影子记录】")]
         n_line = 0
@@ -3058,7 +4873,7 @@ class Engine:
 
         # --- 收盘摘要（转换为非常规时段，或到点） ---
         if not force and not s["digest_close"] and s["session"]["open"] is not None:
-            at = parse_hhmm(cfg.close_digest_at)
+            at = digest_time(now.astimezone(ET).date(), cfg)     # 普通日 15:55；提前收盘日（13:00 收盘）12:55
             if (closed and s["session"]["was_regular"]) or (now.astimezone(ET).time() >= at):
                 self.close_bookkeeping(now)             # 记下今天的振幅、提交预备 / 影子记录统计（摘要里要用）
                 self.queue_push(now, "digest", self.build_close_digest(now), silent=False)
@@ -3075,6 +4890,11 @@ class Engine:
                 self.check_countdown(now)
             if cfg.brief:
                 self.maybe_brief(now, P, late=True)
+            if cfg.brief2:
+                try:
+                    self.maybe_brief2(now, P)
+                except Exception as e:  # noqa: BLE001  简报只是锦上添花：任何异常都不能影响信号评估
+                    log(f"maybe_brief2 异常：{type(e).__name__}: {safe(e)}")
 
         live_ok = (P is not None) and (not stale) and (not closed)
         if live_ok:
@@ -3346,9 +5166,10 @@ def render_panel(eng: Engine, now) -> str:
 # 数据抓取调度
 # ----------------------------------------------------------------------------
 class Fetcher:
-    def __init__(self, cfg: Cfg, uw: UW, eng: Engine, sleep=time.sleep):
+    def __init__(self, cfg: Cfg, uw: UW, eng: Engine, sleep=time.sleep, pub=None):
         self.cfg, self.uw, self.eng = cfg, uw, eng
         self.sleep = sleep
+        self.pub = pub                    # 公开行情读取器（PublicQuotes）：只有 10:00 简报用；None = 不用公开源
         self.last: dict = {}
         self.cache: dict = {}
         self.disabled: dict = {}
@@ -3385,6 +5206,10 @@ class Fetcher:
             self.disabled[name] = f"{r.status} {r.err}"
         return None
 
+    def quote_only(self, now):
+        """只取一次行情（休市日核对用）；读不到返回 None。"""
+        return self.fetch("quote", f"/api/stock/{self.cfg.symbol}/quote", None, parse_quote, now, retries=1)
+
     # ---- 每天只取一次的"预警层"数据：经济日历、前几日振幅（在盘前或开盘第一个周期取；盘中不再取）----
     def ensure_calendar(self, now):
         """UW 经济日历（只留今天 ET 的事件）→ eng.s["cal"]。简报和倒计时用。没取到每 10 分钟重试；权限 / 接口不存在这类错误当天不再试。读不到不影响任何其它功能。"""
@@ -3415,9 +5240,12 @@ class Fetcher:
                 rec["perm"] = True
 
     def ensure_ranges(self, now):
-        """补齐"前几个交易日的振幅"（用 1 分钟线算，存进 eng.s["rng"]，跨日保留），再更新今日活跃度。
+        """补齐"前几个交易日的振幅"（存进 eng.s["rng"]，跨日保留），再更新今日活跃度。
+        RANGE_OFFICIAL 打开（默认）：先用一次调用取 UW 日线（官方常规时段的最高 / 最低 / 收盘，半日市也对），日线里有的日子以日线为准（记 ofc=True，
+        同时纠正旧算法存下的错误记录）；日线没有的日子、或日线读不到时，和以前一样逐天用 1 分钟线算（只算 UW 标成常规时段的分钟）。RANGE_OFFICIAL=0 = 旧算法。
         已经有精确值（src=bars）的日子不重取，所以平时每天只多取 1 天；休市日（没有数据）记 none 并跳过；
-        取不到时依次退回：实盘记录 → 内置的 11 月数据。一次最多花 90 秒；没落实的最多再试 2 次（间隔 10 分钟）。"""
+        取不到时依次退回：实盘记录 → 内置的 11 月数据。一次最多花 90 秒；没落实的最多再试 2 次（间隔 10 分钟）。
+        当天已经被旧版本补齐过（fetched 有、dly 标记没有）时，新算法再补一次（只一次，仍遵守 10 分钟间隔）：新文件上传得再晚，当天就能用上。"""
         cfg, eng = self.cfg, self.eng
         s = eng.s
         today = now.astimezone(ET).date()
@@ -3426,7 +5254,9 @@ class Fetcher:
         act = s.get("act")
         if not isinstance(act, dict):
             act = s["act"] = {}
-        if act.get("fetched") or act.get("tries", 0) >= 3:
+        # 当天已经被旧版本补齐过（fetched 有、新算法的 dly 标记没有）：新算法再补一次（只一次），这样上传新文件的时间早晚都能生效，不用等到第二天
+        redo = bool(cfg.range_official and act.get("fetched") and not act.get("dly"))
+        if not redo and (act.get("fetched") or act.get("tries", 0) >= 3):
             return
         tried = parse_iso(act.get("tried"))
         if tried and (now - tried).total_seconds() < 600:
@@ -3435,11 +5265,24 @@ class Fetcher:
         rng = s["rng"]
         t_end = time.monotonic() + 90.0
         have = errs = fails = 0
+        daily = {}
+        if cfg.range_official:                                                # 一次调用取约一个月的日线（官方常规时段的最高 / 最低 / 收盘）；取不到就和以前一样逐天用 1 分钟线
+            act["dly"] = iso(now)                                             # 记下"新算法取过日线了"（成功与否都记）：同一天不会再因为 redo 重复取
+            try:
+                daily, d_st = fetch_daily_ranges(self.uw, cfg, today)
+            except Exception as e:  # noqa: BLE001
+                daily, d_st = {}, f"异常 {type(e).__name__}"
+            log(f"前几日振幅：UW 日线 {d_st}（{len(daily)} 天）")
         for d in prev_weekdays(today, 12):
             if have >= 5:
                 break
             key = d.isoformat()
             rec = rng.get(key) if isinstance(rng.get(key), dict) else None
+            off = daily.get(key)
+            if off:                                                           # 日线有这一天：以日线为准（也会纠正旧算法存下的错误记录，比如半日市）
+                rng[key] = {"r": off["r"], "c": off["c"], "src": "bars", "ofc": True}
+                have += 1
+                continue
             if rec and rec.get("src") == "bars" and rec.get("r"):
                 have += 1
                 continue
@@ -3465,8 +5308,41 @@ class Fetcher:
             act["fetched"] = iso(now)
         eng.act_update(now)
 
+    def ensure_brief2(self, now):
+        """10:00 简报的取数：BRIEF2_AT～BRIEF2_UNTIL 之间、今天还没取过 → 取一次（总预算约 30 秒，一天一次）存进 eng.s["b2"]["data"]；成功或失败都只取这一次。
+        发送由 Engine.maybe_brief2 在同一个周期完成。日历没取到时在这里补取一次（简报要用）。"""
+        cfg, eng = self.cfg, self.eng
+        s = eng.s
+        today = now.astimezone(ET).date().isoformat()
+        if not cfg.brief2 or cfg.force_run or s.get("date") != today:
+            return
+        if not (parse_hhmm(cfg.brief2_at) <= now.astimezone(ET).time() < parse_hhmm(cfg.brief2_until)):
+            return
+        b2 = s.get("b2")
+        if isinstance(b2, dict) and b2.get("day") == today:
+            return
+        rec = {"day": today, "tried": iso(now), "data": None, "sent": False}
+        s["b2"] = rec                                                   # 先记下"试过了"：后面万一出异常，也不会每个周期都重新取
+        cal = s.get("cal")
+        if not (cal and cal.get("ok")) and not (cal and cal.get("perm")):
+            if cal:
+                cal["tried"] = None                                     # 绕过 10 分钟的重试间隔，简报前补取一次
+            try:
+                self.ensure_calendar(now)
+            except Exception as e:  # noqa: BLE001
+                log(f"简报前补取日历异常：{type(e).__name__}: {safe(e)}")
+        spot = (self.cache.get("quote") or {}).get("price")
+        try:
+            rec["data"] = collect_brief2(cfg, self.uw, self.pub, now, spot=spot)
+        except Exception as e:  # noqa: BLE001
+            log(f"10:00 简报取数异常：{type(e).__name__}: {safe(e)}")
+            rec["data"] = {"day": today, "t": iso(now), "bars": {}, "pub": {}, "oi": None, "em": None, "tide": None, "earn": None, "earn_ah": None,
+                           "news": None, "diag": {"collect": f"取数程序出错 {type(e).__name__}"}}
+        log(f"10:00 简报取数完成：{'｜'.join(k for k, v in (rec['data'].get('diag') or {}).items() if v == 'ok')}；读不到：" +
+            "｜".join(f"{k}={str(v)[:40]}" for k, v in (rec["data"].get("diag") or {}).items() if v != "ok"))
+
     def ensure_daily(self, now):
-        for fn in (self.ensure_calendar, self.ensure_ranges):
+        for fn in (self.ensure_calendar, self.ensure_ranges, self.ensure_brief2):
             try:
                 fn(now)
             except Exception as e:  # noqa: BLE001  这两项只是锦上添花，任何异常都不能影响主流程
@@ -3542,7 +5418,7 @@ class Fetcher:
             # 回看 5 分钟重叠（按 key 去重），防止个别提醒"迟到入库"被漏掉
             since = (cur - timedelta(minutes=5)) if cur else (now.astimezone(UTC) - timedelta(days=4 if cfg.force_run else 0, minutes=30))
             base = {"ticker_symbol": sym, "limit": 100, "min_premium": int(cfg.print_min)}
-            parser = lambda raw: parse_flow(raw, now.astimezone(ET).date())  # noqa: E731
+            parser = lambda raw: parse_flow(raw, now.astimezone(ET).date(), cfg.cal_guard)  # noqa: E731
             items = self.fetch("flow", "/api/option-trades/flow-alerts",
                                dict(base, newer_than=int(since.timestamp())) if self.flow_newer_ok else base,
                                parser, now)
@@ -3561,7 +5437,8 @@ class Fetcher:
         # 4b) 0DTE 当日买卖权利金汇总（flow-per-expiry）：每 x0_every 秒一次；读不到不影响其它功能（资金块退回"0DTE 大单当日累计"过渡口径）
         if cfg.flow_v2 and "x0" not in self.disabled and self.due("x0", now, cfg.x0_every):
             today_et = now.astimezone(ET).date()
-            x = self.fetch("x0", f"/api/stock/{sym}/flow-per-expiry", None, lambda raw: parse_flow_expiry(raw, today_et), now, retries=1)
+            x = self.fetch("x0", f"/api/stock/{sym}/flow-per-expiry", None,
+                           lambda raw: parse_flow_expiry_window(raw, today_et, cfg.whale_max_dte, cfg.cal_guard), now, retries=1)
             if x is not None:
                 self.cache["x0"] = dict(x, fetched=iso(now))
         snap["x0"] = self.cache.get("x0") if cfg.flow_v2 else None
@@ -3590,7 +5467,8 @@ class Fetcher:
             if k == "strikes":
                 snap["notices"]["cap_strikes"] = f"按行权价的墙位数据不可用（{v}），已改用 UW 自带的 Call/Put Wall（可能离现价较远）；其余功能不受影响。"
             elif k == "x0":
-                snap["notices"]["cap_x0"] = f"0DTE 当日买卖汇总（flow-per-expiry）读不到（{v}），资金块改用“0DTE 大单当日累计”的过渡口径；其余功能不受影响。"
+                sc = "0DTE" if cfg.whale_max_dte <= 0 else f"0–{cfg.whale_max_dte}交易日到期"
+                snap["notices"]["cap_x0"] = f"{sc}当日买卖汇总（flow-per-expiry）读不到（{v}），资金块改用“{sc}大单当日累计”的过渡口径；其余功能不受影响。"
             else:
                 snap["notices"][f"cap_{k}"] = f"接口 {k} 不可用（{v}），相关信号已停用；其余功能不受影响。"
         self.ensure_daily(now)                             # 放在最后：不拖慢本周期的价格 / 点位
@@ -3657,11 +5535,77 @@ def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False, 
 # ----------------------------------------------------------------------------
 # 运行模式
 # ----------------------------------------------------------------------------
-def run_monitor(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep, state_path: str = STATE_FILE) -> None:
+def holiday_text(now, name: str) -> str:
+    """休市日的那一句话（休市日不发别的简报）。"""
+    return f"🏖 今日美股休市，无简报（{name}）· {hm(now)} ET"
+
+
+def check_closed_day(cfg: Cfg, eng: Engine, fetcher: Fetcher, tg: Telegram, now, state_path: str = STATE_FILE) -> bool:
+    """今天在 NYSE 休市表里时调用（FORCE_RUN 不调用）。返回 True = 休市，本次运行结束；False = 按交易日继续。
+    ① 不在简报时段（BRIEF_FROM～收盘）：直接结束，不取数、不发消息。
+    ② 已经确认过休市（notified["holiday_ok"]）：直接结束，不取数。
+    ③ 取一次行情核对：最后一笔成交的 ET 日期就是今天 → 日历表写错了：记下 cal_override、响铃警告一次，当天（含之后所有运行）按交易日正常监控。
+    ④ 否则：BRIEF_FROM 之后发一句"今日美股休市，无简报"（静音，一天一次）；开盘 15 分钟后仍没有今天的成交 → 记 holiday_ok，之后的运行不再取数。
+    ⑤ 行情读不到：相信日历表（休市），但不记 holiday_ok，下一次运行再核对。"""
+    t_et = now.astimezone(ET)
+    today, tt = t_et.date(), t_et.time()
+    iso_d = today.isoformat()
+    eng.roll_day(now)
+    n = eng.s["notified"]
+    if n.get("cal_override") == iso_d:                       # 之前的运行已经发现日历表写错：今天按交易日
+        cfg.cal_override.add(today)
+        return False
+    if not (parse_hhmm(cfg.brief_from) <= tt < parse_hhmm(cfg.win_end)):
+        log("休市日（日历表）：不在简报时段，本次触发直接结束。")
+        return True
+    name = NYSE_HOLIDAYS.get(today, "休市")
+    if n.get("holiday_ok") == iso_d:
+        log(f"休市日（{name}）：已确认，本次触发直接结束。")
+        return True
+    q = None
+    try:
+        q = fetcher.quote_only(now)
+    except Exception as e:  # noqa: BLE001  核对失败不能让程序崩：退回"相信日历表"
+        log(f"休市日核对行情时出错：{type(e).__name__}: {safe(e)}")
+    ts = (q or {}).get("ts")
+    if ts is not None and ts.astimezone(ET).date() == today:
+        n["cal_override"] = iso_d
+        cfg.cal_override.add(today)
+        eng.queue_push(now, "notice", f"⚠ {cfg.symbol} 监控提示 · {hm(now)} ET\n日历表里写着今天（{name}）休市，但行情显示今天有成交。"
+                                      f"已按交易日正常监控；请检查日历表（NYSE_HOLIDAYS）。", silent=False)
+        deliver(cfg, tg, eng, now, panel=False)
+        save_state(state_path, eng.s)
+        log(f"休市日核对：行情显示今天（{iso_d}）有成交，日历表可能写错，已按交易日运行。")
+        return False
+    if eng.once_per_day("holiday"):
+        eng.queue_push(now, "notice", holiday_text(now, name), silent=True)
+    if ts is not None and tt >= (datetime.combine(today, parse_hhmm(cfg.win_start)) + timedelta(minutes=15)).time():
+        n["holiday_ok"] = iso_d
+    deliver(cfg, tg, eng, now, panel=False)
+    save_state(state_path, eng.s)
+    log(f"休市日（{name}）：{'行情最后成交 ' + ts.astimezone(ET).strftime('%m-%d %H:%M') if ts is not None else '行情读不到，按日历表处理'}，本次触发结束。")
+    return True
+
+
+def run_monitor(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep, state_path: str = STATE_FILE, pub=None) -> None:
     eng = Engine(cfg, load_state(state_path))
-    fetcher = Fetcher(cfg, uw, eng, sleep=sleep)
+    fetcher = Fetcher(cfg, uw, eng, sleep=sleep, pub=pub)
     start = now_fn()
     consec_err, cycles = 0, 0
+    if cfg.cal_guard and not cfg.force_run:
+        d0 = start.astimezone(ET).date()
+        if is_table_holiday(d0, cfg):
+            try:
+                if check_closed_day(cfg, eng, fetcher, tg, start, state_path):
+                    return
+            except Exception as e:  # noqa: BLE001
+                log(f"休市日核对出错：{type(e).__name__}: {safe(e)}；按日历表处理（休市），本次触发结束。")
+                return
+        elif (CAL_LAST_DAY - d0).days <= 60 and (in_window(start, cfg) or in_preopen(start, cfg)):
+            eng.roll_day(start)
+            if eng.once_per_day("cal_expiry"):                # 日历表快用完了：每天静音提醒一次
+                eng.queue_push(start, "notice", f"ℹ️ {cfg.symbol} 监控提示 · {hm(start)} ET\nNYSE 休市日历表只覆盖到 {CAL_LAST_DAY}，请联系我更新"
+                                                f"（不更新不影响监控，只是休市日 / 提前收盘日的自动处理会失效）。", silent=True)
     while True:
         now = now_fn()
         live = cfg.force_run or in_window(now, cfg)
@@ -4506,7 +6450,104 @@ def run_probe_flow_checks(cfg: Cfg, uw, now, sleep=time.sleep, gap: float = 45.0
     return out, shapes
 
 
-def run_probe(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep) -> None:
+def run_probe_brief2(cfg: Cfg, uw, pub, now, sleep=time.sleep) -> list:
+    """第四批·阶段 2 的取数检查（probe 模式）：逐个测 10:00 简报要用的 UW 接口（5 分钟线 / 按行权价 OI / 期限结构 / Market Tide / 财报 / 新闻），
+    再逐个测公开行情源（Yahoo / CNBC）的每个品种。每项报告：能不能用、读到了什么、数据时间——Actions 里连不连得上公开源，只能在这里看到。
+    非交易时段 / 周末：用最近一个交易日的数据（5 分钟线按那天的收盘算新旧）。"""
+    t_et = now.astimezone(ET)
+    d = t_et.date()
+    while not is_trading_day(d, cfg.cal_guard) or (d == t_et.date() and t_et.time() < dtime(9, 35)):
+        d -= timedelta(days=1)
+    live_day = d == t_et.date()
+    ref = now if live_day else datetime.combine(d, dtime(16, 0), tzinfo=ET)
+    day_s, sym = d.isoformat(), cfg.symbol
+    L = [f"📋 10:00 简报取数检查（第四批·阶段 2）｜取 {day_s} 的数据{'（今天）' if live_day else '（最近交易日；现在不是盘中）'}"]
+    prefer, spot, n_ok, n_all = None, None, 0, 0
+    for s_ in B2_BAR_SYMS + tuple(B2_PROXY.values()):
+        n_all += 1
+        bars, variant, dl = fetch_bars_5m(uw, s_, d, prefer)
+        sleep(0.3)
+        sm = b2_bar_summary(bars, d, ref.timestamp()) if bars else None
+        if variant and prefer is None:
+            prefer = variant
+        if sm:
+            n_ok += 1
+            if s_ == sym:
+                spot = sm["last"]
+            L.append(f"✅ {s_} 5分钟线｜写法 {variant}｜共 {len(bars)} 根（当天常规 {sm['n']} 根，盘前最后 {sm['pre'] if sm['pre'] is not None else '无'}）"
+                     f"｜最新 {sm['last']:.2f}@{b2_tstr(sm['last_t'], ref)}｜VWAP {sm['vwap'] and round(sm['vwap'], 2)}｜前收 {sm['prev'] and round(sm['prev'], 2)}（{sm['prev_d']}）"
+                     f"｜开盘区间 {sm['orb_lo']}～{sm['orb_hi']}")
+        else:
+            L.append(f"❌ {s_} 5分钟线｜{'；'.join(dl)[:150] or '返回为空'}")
+
+    def one(name, path, params, parse, summarize):
+        nonlocal n_ok, n_all
+        n_all += 1
+        r = uw.get(path, params, retries=1)
+        sleep(0.3)
+        if not r.ok:
+            L.append(f"❌ {name}｜HTTP {r.status}｜{(r.err or '')[:120]}")
+            return
+        try:
+            val = parse(r.data)
+        except Exception as e:  # noqa: BLE001
+            L.append(f"⚠ {name}｜解析异常 {type(e).__name__}｜结构：{shape(r.data)[:120]}")
+            return
+        if val is None or val == [] or val == {}:
+            L.append(f"⚠ {name}｜HTTP 200 但解析不到内容｜结构：{shape(r.data)[:140]}")
+            return
+        n_ok += 1
+        L.append(f"✅ {name}｜{summarize(val)}")
+
+    sp = spot or 1.0
+    one("按行权价 OI（oi-per-strike）", f"/api/stock/{sym}/oi-per-strike", None, lambda raw: (parse_oi_per_strike(raw), b2_oi_date(raw)),
+        lambda v: f"{len(v[0])} 行｜数据日期 {v[1]}｜" + (lambda sm: f"现价±6% 内最大 OI {sm['tot'][0]:g}（Call {sm['tot'][1]:,.0f}/Put {sm['tot'][2]:,.0f}）" if sm else "现价附近没有数据")(oi_summary(v[0], sp)))
+    one("期限结构（term-structure）", f"/api/stock/{sym}/volatility/term-structure", None, parse_term_structure,
+        lambda v: f"{len(v)} 个到期日｜前几行 dte={[r['dte'] for r in v[:4]]}｜" + (lambda em: f"当天到期预期波动 ±${em['em']:.2f}（±{em['emp'] * 100:.2f}%）" if em else "没有当天到期的行 / 数值不合理")(b2_expected_move(v, sp, day_s)))
+    one("Market Tide（market-tide）", "/api/market/market-tide", {"date": day_s}, parse_market_tide,
+        lambda v: f"{len(v)} 个 tick｜{b2_tstr(v[0]['t'], ref)}→{b2_tstr(v[-1]['t'], ref)}｜" + (lambda sm: f"开盘以来 Call净 {money(sm['ncp'], True)} Put净 {money(sm['npp'], True)} 倾向 {sm['tilt']:+.2f}" if sm else "开盘以来不足 3 个 tick")(b2_tide_summary(v, d, ref.timestamp())))
+    one("盘前财报（earnings/premarket）", "/api/earnings/premarket", {"date": day_s, "limit": 100}, lambda raw: parse_premarket_earnings(raw),
+        lambda v: f"共 {v['total']} 家｜标普500/大权重股前几家：" + "、".join(f"{x['sym']}{'🔹' if x['mega'] else ''}" for x in v["top"][:6]))
+    one("盘后财报（earnings/afterhours）", "/api/earnings/afterhours", {"date": day_s, "limit": 100}, lambda raw: parse_premarket_earnings(raw, 8),
+        lambda v: f"共 {v['total']} 家｜大权重股：" + ("、".join(x["sym"] for x in v["top"] if x["mega"]) or "无"))
+    one("重大新闻（news/headlines）", "/api/news/headlines", {"major_only": "true", "limit": 50}, lambda raw: parse_headlines(raw, now, hours=24 * 4 if not live_day else 16.0),
+        lambda v: f"{len(v)} 条｜最新：{v[0]['text'][:60]}")
+    if pub is None:
+        L.append("公开行情源：没有启用（PUBLIC_QUOTES=0）→ VIX / 美债 / 美元 / 原油 / ES / 亚欧指数只能显示\"数据不可用\"或 ETF 代理")
+    else:
+        try:
+            res = pub.fetch()
+        except Exception as e:  # noqa: BLE001
+            res = {}
+            L.append(f"❌ 公开行情读取器整体出错 {type(e).__name__}")
+        for key, nm, unit, rng_, ysym, csym, proxy in B2_PUB:
+            q = res.get(key) or {}
+            n_all += 1
+            if q.get("v") is not None:
+                n_ok += 1
+                L.append(f"✅ {nm}｜{q['src']} {q['v']:g}（前收 {q.get('prev')}）@{q.get('t') or '时间不详'}")
+            else:
+                L.append(f"❌ {nm}｜" + "；".join(q.get("tried") or ["没有尝试"])[:150] + (f"｜退到代理 {proxy}" if proxy else "｜没有 ETF 代理"))
+    L[0] += f"｜{n_ok}/{n_all} 项可用"
+    return L
+
+
+def run_probe_ranges(cfg: Cfg, uw, now, sleep=time.sleep) -> list:
+    """第四批·阶段 2b 的取数检查（probe 模式）：用和正式程序完全相同的调用去取 UW 日线，看"前收 / 前几日振幅"明早起用的是什么数。
+    今天这一行（盘中还没收盘）不算；读不到时写清原因——程序会自动退回 1 分钟线（只算常规时段），不影响使用。"""
+    today = now.astimezone(ET).date()
+    dr, st = fetch_daily_ranges(uw, cfg, today)
+    sleep(0.3)
+    ks = [k for k in sorted(dr) if k < today.isoformat()][-5:]
+    if not ks:
+        why = st if not dr else "日线里没有今天之前的交易日"
+        return [f"❌ 前收 / 前几日振幅（日线 ohlc/1d）｜{why}｜程序会自动退回 1 分钟线（只算常规时段），不影响使用"]
+    last = ks[-1]
+    return [f"✅ 前收 / 前几日振幅（日线 ohlc/1d）｜取到 {len(dr)} 天｜上一个交易日 {last}：振幅 {dr[last]['r']:.2f}、官方收盘 {dr[last]['c']:.2f}（简报的\"前收\"用这个数）"
+            f"｜最近 {len(ks)} 个交易日（振幅/收盘）：" + "、".join(f"{k[5:]} {dr[k]['r']:.2f}/{dr[k]['c']:.2f}" for k in ks)]
+
+
+def run_probe(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep, pub=None) -> None:
     now = now_fn()
     sym = cfg.symbol
     today = now.astimezone(ET).date()
@@ -4635,6 +6676,15 @@ def run_probe(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep) -
         lines_shape.extend(shape_f)
     except Exception as e:  # noqa: BLE001
         lines_ok.append(f"⚠ 第二批准备检查异常 {type(e).__name__}")
+    try:
+        lines_ok.extend(run_probe_brief2(cfg, uw, pub, now, sleep=sleep))
+    except Exception as e:  # noqa: BLE001
+        lines_ok.append(f"⚠ 10:00 简报取数检查异常 {type(e).__name__}")
+    if cfg.range_official:
+        try:
+            lines_ok.extend(run_probe_ranges(cfg, uw, now, sleep=sleep))
+        except Exception as e:  # noqa: BLE001
+            lines_ok.append(f"⚠ 前收 / 前几日振幅检查异常 {type(e).__name__}")
     lim = getattr(uw, "limits", None) or {}
     lim_t = (f"额度头：limit={lim.get('limit')} count={lim.get('count')}" if lim
              else "额度头：无（符合 Basic 套餐“无每日请求上限”）")
@@ -4662,10 +6712,48 @@ def run_probe(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep) -
 SAMPLE_TAG = "【样张·示意数据，非真实信号】"
 
 
+def b2_sample_data(now, day_s: str) -> dict:
+    """样张用的 10:00 简报数据：结构和 collect_brief2 返回的完全一样（所以样张走的就是真实的简报版面代码），数字是示意的、不是真实行情；时间都相对 now 排。"""
+    ts = now.timestamp()
+    open_t = datetime.combine(now.astimezone(ET).date(), dtime(9, 30), tzinfo=ET).timestamp()
+
+    def bar(o, last, hi, lo, vwap, pre, orb_hi, orb_lo):
+        return {"open": o, "open_t": open_t, "last": last, "last_t": ts - 20, "hi": hi, "lo": lo, "n": 7, "pre": pre, "pre_t": open_t,
+                "vwap": vwap, "orb_hi": orb_hi, "orb_lo": orb_lo, "prev": None, "prev_d": None}
+
+    def q(v, prev, ago_s):
+        return {"v": v, "prev": prev, "t": iso(now - timedelta(seconds=ago_s)), "src": "Yahoo", "tried": []}
+
+    h = 3600
+    return {
+        "day": day_s, "t": iso(now), "variant": "date", "took": 12.3,
+        "bars": {"SPY": bar(721.20, 719.35, 722.10, 718.60, 720.62, 721.40, 722.10, 718.90),
+                 "QQQ": bar(612.00, 612.90, 613.40, 611.60, 612.30, 611.80, 613.10, 611.70),
+                 "SMH": bar(295.00, 295.40, 295.90, 294.60, 295.20, 294.90, 295.80, 294.70),
+                 "HYG": bar(80.00, 80.06, 80.10, 79.98, 80.03, 80.00, 80.08, 79.98),
+                 "VIXY": bar(31.20, 31.45, 31.55, 31.15, 31.35, 31.20, 31.50, 31.15)},
+        "pub": {"VIX": q(17.85, 17.22, 30), "US10Y": q(4.236, 4.192, 40), "DXY": q(104.35, 104.10, 60), "WTI": q(70.90, 71.40, 50), "ES": q(7296.25, 7311.50, 20),
+                "N225": q(38110.0, 38260.0, 7 * h), "HSI": q(19740.0, 19880.0, 5 * h), "SSEC": q(3331.0, 3338.0, 6 * h),
+                "DAX": q(19610.0, 19650.0, 1 * h), "FTSE": q(8198.0, 8201.0, 1 * h), "STOXX": q(5008.0, 5012.0, 1 * h)},
+        "oi": {"tot": [715.0, 48210.0, 310450.0], "call": [725.0, 91820.0], "put": [715.0, 310450.0], "n": 84, "date": day_s},
+        "em": {"em": 3.74, "emp": 0.0052, "iv": 0.152, "x": day_s},
+        "tide": {"ncp": 62_400_000.0, "npp": 28_100_000.0, "tilt": 0.38, "last_t": ts - 120, "n": 7, "cum": [68_000_000.0, 31_000_000.0]},
+        "earn": {"top": [{"sym": "NVDA", "name": "NVIDIA Corp", "cap": 3.5e12, "eps": 0.74, "act": None, "em": 7.1, "mega": True},
+                         {"sym": "HD", "name": "Home Depot Inc", "cap": 4.0e11, "eps": 3.62, "act": 3.65, "em": 3.0, "mega": False}], "total": 9, "more": 0},
+        "earn_ah": {"top": [], "total": 5, "sp": 1},
+        "news": {"items": [{"t": ts - 20 * 60, "src": "Tradex", "text": "（示意）OIL EXTENDS GAINS AS OPEC+ MEETING NEARS", "tickers": [], "score": 3},
+                           {"t": ts - 55 * 60, "src": "Investors.com", "text": "（示意）Nvidia Stock Rises As Analysts Lift Targets", "tickers": ["NVDA"], "score": 3}],
+                 "oldest": ts - 90 * 60},
+        "diag": {k: "ok" for k in ("bars_SPY", "bars_QQQ", "bars_SMH", "bars_HYG", "bars_VIXY", "public", "oi", "em", "tide", "earn", "earn_ah", "news")},
+    }
+
+
 def sample_messages(cfg: Cfg, now) -> list:
     """telegram-test 用的新版面样张：返回 [(名称, 文本)]。数字是示意的（不是真实行情）；每条末尾都带"样张"标注。
     样张走的就是真实提醒用的版面代码，所以它也是一次"版面代码在真实 Telegram 上能不能正常显示"的检查。"""
     today = now.astimezone(ET).strftime("%Y-%m-%d")
+    nxt = next_trading_day(now.astimezone(ET).date(), cfg.cal_guard)       # 下一个交易日（周五 → 下周一）：1DTE 巨额单样张用
+    tag1 = f"1DTE {nxt.month:02d}/{nxt.day:02d}" + (f"（周{'一二三四五六日'[nxt.weekday()]}）" if (nxt - now.astimezone(ET).date()).days != 1 else "")
     prim = {"call": 725.0, "put": 720.0, "magnet": 722.0, "flip": 718.5, "call_max": 730.0, "put_max": 715.0, "pins": [],
             "time": now - timedelta(seconds=40)}
 
@@ -4675,7 +6763,7 @@ def sample_messages(cfg: Cfg, now) -> list:
     def engine(P, side="below", events=(), start_px=721.2, flat_min=14.0, wall_src="strike"):
         e = Engine(cfg, new_state(today))
         x0 = {"ok": True, "date": today, "expiry": today, "ca": 4_800_000.0, "cb": 1_100_000.0, "pa": 9_600_000.0, "pb": 900_000.0,
-              "cv": 0.0, "pv": 0.0, "fetched": iso(now - timedelta(seconds=25))}
+              "cv": 0.0, "pv": 0.0, "fetched": iso(now - timedelta(seconds=25)), "expiries": [today, nxt.isoformat()]}
         tide = {"S": 3_100_000.0, "z": 1.8, "ncp_win": 1_800_000.0, "npp_win": 3_500_000.0, "last": now - timedelta(seconds=20)}
         e.view = {"P": P, "prim": prim, "live": prim, "price_age": 2.0, "wall_src": wall_src, "closed": False, "stale": False,
                   "force": False, "caps": {}, "tide": tide, "prints": None, "sigma1m": None, "x0": x0, "tide_day": None}
@@ -4701,6 +6789,8 @@ def sample_messages(cfg: Cfg, now) -> list:
     P = 716.80
     base = engine(P, events=(flip_ev, wall_ev, fm_ev, whale_ev))
     base.s["broken"]["put"] = {"level": 720.0, "t": iso(t_ago(9)), "chop": False, "n": 1}
+    if cfg.brief2:                                          # 简报关着时真实提醒里没有"简报倾向"，样张也不写；倾向数字和下面的 10:00 简报样张一致（震荡最高）
+        base.s["b2"] = {"day": today, "tried": iso(now), "sent": True, "data": None, "lean": {"d": "range", "p": [29, 29, 42], "at": "10:00"}}
     base.s["fm"] = {"dir": "down", "n": 2, "first_t": iso(t_ago(8)), "first_px": 720.4, "last_px": 717.4, "last_t": iso(t_ago(3)), "thr": 2.0}
     base.s["run"] = {"dir": "down", "start": iso(t_ago(9)), "start_price": 719.5, "last_push": iso(t_ago(9)), "last_price": 719.5, "tier": 2,
                      "pushes": 1, "extreme": 716.7, "anchored": True, "level": 718.2, "lvl_name": "Flip区", "origin": 721.2, "swing": 719.6,
@@ -4742,6 +6832,34 @@ def sample_messages(cfg: Cfg, now) -> list:
         return e.build_brief(now, 721.30, False)
     add("盘前简报（静音）", brief_sample)
 
+    if cfg.brief2:                                          # 第四批·阶段 2：10:00 简报（摘要响铃 + 详情静音）；样张里一律静音发送
+        def b2_samples():
+            now_b = datetime.combine(day_d, dtime(10, 0, 20), tzinfo=ET)            # 样张固定按"今天 10:00:20"排：不管你几点点 telegram-test，看到的都是 10:00 的样子
+            P2 = 719.35
+            e = engine(P2, side="above", events=(), flat_min=20.0, start_px=720.4)
+            e.view["x0"] = dict(e.view["x0"], fetched=iso(now_b - timedelta(seconds=25)))
+            e.view["prim"] = e.view["live"] = dict(e.view["prim"], time=now_b - timedelta(seconds=40))
+            e.view["q"] = {"price": P2, "ts": now_b - timedelta(seconds=2), "market_time": "regular"}          # 报价时间：真实运行里一定有，数据表的"SPY最新"要显示它
+            e.s["act"] = dict(act_hi)
+            e.s["rng"] = {prev_weekdays(day_d, 1)[0].isoformat(): {"r": 9.5, "c": 721.50, "src": "bars"}}
+            e.s["greek"] = {"net": -2_980_000.0, "ratio": -0.14, "date": today}
+
+            def rel(mins, name, **kw):
+                return dict({"t": iso(now_b + timedelta(minutes=mins)), "name": name, "type": "report", "fc": None, "prev": None, "per": None}, **kw)
+            e.s["cal"] = {"date": today, "ok": True, "tried": iso(now_b), "err": None, "sent": [], "events": [
+                rel(-6, "ISM Manufacturing PMI", fc="49.5", prev="48.7"), rel(-6, "JOLTS Job Openings", fc="7500000", prev="7670000"),
+                rel(29, "Fed Vice Chair Williams Speaks"), rel(180, "10-Year Note Auction", prev="4.05%"), rel(240, "FOMC Meeting Minutes", type="fomc")]}
+            e.s["b2"] = {"day": today, "tried": iso(now_b), "data": b2_sample_data(now_b, today), "sent": False}
+            return e.build_brief2(now_b, P2)
+        try:
+            b2_sum, b2_msgs, _lean = b2_samples()
+        except Exception as ex:  # noqa: BLE001
+            out.append(("10:00 简报", f"⚠ 样张「10:00 简报」生成失败：{type(ex).__name__}: {safe(str(ex))[:160]}"))
+        else:
+            add("10:00 简报·摘要（响铃；样张里静音）", lambda: b2_sum)
+            for i_, m_ in enumerate(b2_msgs, 1):
+                add(f"10:00 简报·详情 {i_}/{len(b2_msgs)}（静音）", lambda m_=m_: m_)
+
     def countdown_sample():
         e = engine(P, events=())
         t = now + timedelta(minutes=8)
@@ -4775,6 +6893,9 @@ def sample_messages(cfg: Cfg, now) -> list:
                                                                           "prev_ago": 12.0, "held": 47, "text": "Put Wall 720.00 向下跌破已确认"}))
     add("0DTE 巨额单·买方（响铃）", lambda: base.build_whale(now, P, {"dir": "down", "side": "ask", "iv": 0.139, "delta": -0.45,
                                                                   "text": "0DTE BUY PUT 717 $1.2M｜主动买入(ask侧)→偏空"}))
+    if cfg.whale_max_dte >= 1:                              # 第四批：下一个交易日到期的买方巨额单（标题里写明到期日；周五的"下一个"是下周一）
+        add(f"{tag1} 巨额单·买方（响铃）", lambda: base.build_whale(now, P, {"dir": "up", "side": "ask", "iv": 0.151, "delta": 0.38, "tag": tag1,
+                                                                        "text": f"{tag1} BUY CALL 722 $850K｜主动买入(ask侧)→偏多"}))
     run = {"dir": "down", "level": 718.2, "lvl_name": "Flip区", "start": iso(t_ago(31)), "start_price": 718.4, "pushes": 2, "swing": 721.2}
     weak = engine(720.30, side="above", events=(), start_px=716.9, flat_min=12.0)
     add("信号转弱（静音）", lambda: weak.build_weak(now, 720.30, dict(run)))
@@ -4787,8 +6908,11 @@ def sample_messages(cfg: Cfg, now) -> list:
         e.s["flow"]["day0"] = {"buy_call": [3_100_000.0, 6], "buy_put": [5_400_000.0, 9], "sell_call": [900_000.0, 2], "sell_put": [1_200_000.0, 3]}
         e.s["flow"]["last0"] = [{"t": iso(t_ago(4)), "side": "ask", "type": "put", "strike": 717.0, "prem": 640_000.0, "sign": -1},
                                 {"t": iso(t_ago(2)), "side": "ask", "type": "put", "strike": 716.0, "prem": 410_000.0, "sign": -1}]
-        return e.v2_build(now, P, "📐 资金块样张（UW 的 0DTE 汇总读不到时显示这个）", "过渡口径：0DTE 大单当日累计 + 全到期近 10 分钟净额", blocks=("flow",))
+        sc = e.flow_scope()
+        return e.v2_build(now, P, f"📐 资金块样张（UW 的 {sc} 汇总读不到时显示这个）", f"过渡口径：{sc} 大单当日累计 + 全到期近 10 分钟净额", blocks=("flow",))
     add("资金块·过渡口径", fallback_funds)
+    if cfg.cal_guard:                                       # 第四批：休市日只发这一句（节日名称是示意；真实消息里用 NYSE 日历表里的名称）
+        add("休市日（一句话·静音）", lambda: holiday_text(now, "感恩节（示意）"))
     add("实时面板", lambda: render_panel_v2(base, now) if cfg.fmt_v2 else render_panel(base, now))
     fm_more = ((14, "fastmove", "down", "快速下杀 -2.10", 719.3, {"n": 1, "first_t": iso(t_ago(14)), "first_px": 721.4, "cum": -2.1, "move": -2.1, "ref": 721.4, "thr": 2.0}),
                (11, "fastmove", "down", "快速下杀 -4.20", 717.2, {"n": 2, "first_t": iso(t_ago(14)), "first_px": 721.4, "cum": -4.2, "move": -4.2, "ref": 721.4, "thr": 2.0}))
@@ -4984,6 +7108,10 @@ def fetch_spy_bars(uw, cfg: Cfg, day: date, sleep=time.sleep):
                 break
             continue
         bars = [b for b in parse_bars(r.data) if o_t <= b["t"] < e_t]
+        if cfg.range_official:                       # 半日市（13:00 收盘）：UW 把 13:00 之后的分钟标成盘后，按钟点圈会把它们算进来 → 以 UW 的常规时段标记为准
+            reg = regular_starts(r.data)
+            if reg is not None:
+                bars = [b for b in bars if b["t"] in reg]
         diag.append(f"{name} {len(bars)}根" + (f"（返回结构：{shape(r.data)[:120]}）" if not bars else ""))
         if len(bars) > len(best):
             best = bars
@@ -6218,13 +8346,14 @@ def main() -> None:
         run_tgtest(cfg, tg)
         return
     uw = UW(cfg.uw_key)
+    pub = PublicQuotes() if cfg.public_quotes else None
     if cfg.mode == "probe":
-        run_probe(cfg, uw, tg)
+        run_probe(cfg, uw, tg, pub=pub)
         return
     if cfg.mode == "backtest":
         run_backtest(cfg, uw, tg)
         return
-    run_monitor(cfg, uw, tg)
+    run_monitor(cfg, uw, tg, pub=pub)
 
 
 if __name__ == "__main__":
