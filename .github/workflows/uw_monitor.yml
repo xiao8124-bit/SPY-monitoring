@@ -141,6 +141,29 @@ jobs:
           PRE_HIT_MIN: ${{ vars.PRE_HIT_MIN }}
           SHADOW_PROX_USD: ${{ vars.SHADOW_PROX_USD }}
           SHADOW_COOLDOWN_MIN: ${{ vars.SHADOW_COOLDOWN_MIN }}
+          # 2026-11-29 第四批·阶段 1，默认全部开启；出问题在 Variables 里新建同名变量设为 0 就回到 11/22 的行为（不用改代码）：
+          #   WHALE_BUY_ONLY=巨额单只发买方（成交在 ask 侧）的 Call / Put，卖方与买卖不明的完全不发（0=卖方静音也发）
+          #   WHALE_MAX_DTE=巨额单与资金块只看"到期日距今最多几个交易日"（1=今天或下一个交易日，周五的下一个是下周一；0=只看当天到期；2=再多一个交易日）
+          #   CALENDAR_GUARD=NYSE 休市 / 提前收盘日历（休市日只发一句"今日美股休市，无简报"并结束；提前收盘日 13:05 收尾；到期日按交易日数；0=只认周末）
+          WHALE_BUY_ONLY: ${{ vars.WHALE_BUY_ONLY }}
+          WHALE_MAX_DTE: ${{ vars.WHALE_MAX_DTE }}
+          CALENDAR_GUARD: ${{ vars.CALENDAR_GUARD }}
+          # 2026-11-30 第四批·阶段 2，默认全部开启；出问题在 Variables 里新建同名变量设为 0 就回到阶段 1 的行为（不用改代码）：
+          #   BRIEF2=每个交易日 10:00 ET 的简报（先 1 条响铃的 3 行摘要，再 2–3 条静音的详细消息：数据时间戳表 / 前瞻三剑客 / 经济日历 / 财报与新闻 / 期权结构 / 量化概率 / 白话点评；
+          #           简报取数一天只一次，通常 12 次 UW 调用（范围 11–15：公开源读不到时多 3 次 ETF 代理）；盘中轮询的调用次数不变；休市日只发"今日美股休市，无简报"）
+          #   BRIEF2_AT / BRIEF2_UNTIL=简报时间（默认 10:00）/ 最晚补发时间（默认 10:30；脚本这之后才启动就不补发）
+          #   BRIEF2_LOUD=3 行摘要是否带提示音（0=也静音）
+          #   CTX_TAGS=共振 / 巨额单 / 快速异动 / 结构事件 提醒里多一行"🧭 情境"（时段 / Flip 上下 / 临近数据公布 / 10:00 简报倾向；不增加接口调用）
+          #   PUBLIC_QUOTES=简报用公开行情源（Yahoo / CNBC）补 VIX / 美债 / 美元 / 原油 / ES / 亚欧指数；0=只用 UW，读不到的写"数据不可用"或 ETF 代理
+          BRIEF2: ${{ vars.BRIEF2 }}
+          BRIEF2_AT: ${{ vars.BRIEF2_AT }}
+          BRIEF2_UNTIL: ${{ vars.BRIEF2_UNTIL }}
+          BRIEF2_LOUD: ${{ vars.BRIEF2_LOUD }}
+          CTX_TAGS: ${{ vars.CTX_TAGS }}
+          PUBLIC_QUOTES: ${{ vars.PUBLIC_QUOTES }}
+          # 2026-11-30 晚 第四批·阶段 2b，默认开启；出问题在 Variables 里新建同名变量设为 0 就回到阶段 2 的算法（不用改代码）：
+          #   RANGE_OFFICIAL=前收 / 前几日振幅改用 UW 日线（官方收盘价；半日市也对；盘前一次调用取约一个月，读不到就退回 1 分钟线，且只算 UW 标成常规时段的分钟）；0=旧算法
+          RANGE_OFFICIAL: ${{ vars.RANGE_OFFICIAL }}
           # 回测专用（只在 mode=backtest 时用到）：滑点（美元/张，默认 0.03）、入场延迟（分钟，默认 0）、大单分类回测天数（默认 5，0=不做）
           BT_SLIPPAGE: ${{ vars.BT_SLIPPAGE }}
           BT_DELAY_MIN: ${{ vars.BT_DELAY_MIN }}
