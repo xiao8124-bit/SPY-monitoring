@@ -76,6 +76,18 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
                            新文件上传得晚也没关系：当天已经被旧版本取过的，新版本会再取一次日线（只一次），把旧记录纠正过来。
                            MODE=probe 的报告里多一行"前收 / 前几日振幅（日线 ohlc/1d）"：日线读到了几天、上一个交易日的振幅和官方收盘（简报的"前收"用这个数）；读不到会写清原因。
 
+第五批·阶段 3（2026-12-03，总开关 STAGE3=0 = 一步回到阶段 2b 的全部行为；下面每一项也各有开关；不增加盘中的接口调用）：
+  Flip 站稳提醒 FLIPHOLD     确认穿越 Flip 区之后，价格在 Flip 中心线同一侧连续站满 FLIPHOLD_MIN（15）分钟 → 提醒一次（默认响铃，FLIPHOLD_LOUD=0 静音；FLIPHOLD_END 15:30 之后不发）。
+                           碰到中心线另一侧 / 数据断档超过 4 分钟 → 计时清零；反向穿越一经确认 → 旧计时作废、按新方向重算。状态提醒、不是入场信号，不参与共振判断，但记入 journal、复盘里当作一次入场来评。
+  开盘静默期 QUIET           监控 / 状态 / journal 照常，但 QUIET_UNTIL（09:55）之前不发任何消息（含面板）：提醒先缓存（不占响铃名额），在 09:55 简报里列成"开盘以来发生的事"；
+                           简报没发出（BRIEF2=0 / 出错 / 脚本晚启动）→ 静默期结束 4 分钟后单独补发一条，不让提醒无声消失。休市日 / 测试模式不受影响。面板第一次发出（简报之后）是静音的。
+  简报提前 BRIEF2_AT=09:55   09:20 盘前简报（PRE_BRIEF）默认关、内容并进 09:55 简报；开盘区间 / 活跃度复核 / 概率底数改按开盘 25 分钟（OPEN25；65 天样本重算：线 0.34%、三档 0.23 / 0.33、底数 22/21/22）。
+  简报新版面 BRIEF3          第 1 条响铃卡片（约 10 行）= 三选一建议：✅ 可考虑（5 项条件全部满足且 10 分钟内没有 ≥★★★ 数据）/ ⏳ 等条件（某方向满足 ≥3 项，写已满足什么、还差什么）/
+                           ⏸ 观望（写理由）；5 项 = 走出开盘区间 / VWAP 同侧 / Flip 同侧 / 订单流同向 / 跨资产同向。条件和阈值是经验取值、未校准。
+                           第 2–3 条静音详情：开盘以来发生的事 / 数据表（亚欧指数合并一行）/ 经济日历（星级说明 + 每条数据的"高于预期=利多"读法，是经验规则）/ 前瞻三剑客（$TICK 写"无数据源"）/ 期权结构表 / 财报新闻 / 概率 / 三条规律（一行）。
+                           取消静态的"出手纪律"。简报这一刻 0–1 日汇总读不到时，沿用 30 分钟内的最近一次（标明几分钟前）。
+  收盘复盘 REVIEW3           精简：当天建议 vs 实际结果（观望 / 等条件：之后没走出 ±ADVICE_BAND_PCT% = 合理；可考虑：顺方向 ±REVIEW_BAND_PCT%）+ 每条提醒按"入场"判 有利 / 持平 / 不利（提醒后 30 分钟方向收益，带宽 REVIEW_BAND_PCT=0.03%）。
+
 防噪音：Flip 用"区间 + 随波动自适应的缓冲 + 持续确认"，来回震荡时自动降级；共振有冷却时间；
 同一波行情只在升级或明显延续时才再次提醒；"新信号"和"延续/升级提醒"各有每日带提示音上限（超出自动转静音）。
 常用阈值（uw_monitor.yml 里列出的那些）可在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 里
@@ -165,6 +177,9 @@ class Cfg:
         self.mode = s("MODE", "monitor").lower()
         self.force_run = b("FORCE_RUN")
         self.debug = b("DEBUG")
+        # 总开关（第五批 / 阶段 3）：STAGE3=0 = 下面第五批的所有新功能一次全关，回到阶段 2b 的行为（简报 10:00、09:20 盘前简报、开盘 30 分钟口径、没有静默期）。
+        # 第五批里每一项也各有自己的开关；各项开关没设时，默认值都跟随 STAGE3。
+        self.stage3 = b("STAGE3", True)
         self.uw_key = s("UW_API_KEY")
         self.tg_token = s("TELEGRAM_BOT_TOKEN")
         self.tg_chat = s("TELEGRAM_CHAT_ID")
@@ -319,7 +334,7 @@ class Cfg:
 
         # ---- 2026-11-29 第四批（阶段 2）：10:00 简报（规则生成）+ 提醒情境标签。每项都有开关，设为 0 就回到阶段 1 的行为 ----
         self.brief2 = b("BRIEF2", True)                       # 10:00 简报：数据时间戳表 / 期权结构表 / 概率判断 / 白话点评（静音，分几条发）+ 一条响铃的 3 行摘要
-        self.brief2_at = s("BRIEF2_AT", "10:00")              # 简报时间（ET）：脚本在这个时间之后的第一个周期取数并发出
+        self.brief2_at = s("BRIEF2_AT", "09:55" if self.stage3 else "10:00")   # 简报时间（ET）：脚本在这个时间之后的第一个周期取数并发出（第五批起默认 09:55，STAGE3=0 时 10:00）
         self.brief2_until = s("BRIEF2_UNTIL", "10:30")        # 错过了（脚本这之后才启动）就不再补发
         self.brief2_loud = b("BRIEF2_LOUD", True)             # 3 行摘要响铃（0 = 也静音）
         self.ctx_tags = b("CTX_TAGS", True)                   # 共振 / 巨额单 / 快速异动 / 结构事件 提醒里加一行"情境"（时段 / Gamma 区 / 数据公布窗口 / 简报倾向）
@@ -327,6 +342,23 @@ class Cfg:
 
         # ---- 2026-11-30 第四批（阶段 2b）：前几日振幅 / 前收的算法修正（半日市 + 收盘集合竞价）。设为 0 就回到阶段 2 的算法 ----
         self.range_official = b("RANGE_OFFICIAL", True)       # 前几日的振幅 / 收盘价：优先用 UW 日线（官方常规时段，一次调用取约一个月）；读不到再用 1 分钟线（只算 UW 标成常规时段的）；0 = 旧算法（按 09:30–16:00 钟点圈 1 分钟线）
+
+        # ---- 2026-12-02 第五批（阶段 3）：Flip 站稳提醒 / 09:55 简报 + 开盘静默期 / 简报改版（三选一建议）/ 复盘精简。每项都有开关，默认都跟随 STAGE3 ----
+        self.flip_hold = b("FLIPHOLD", self.stage3)           # Flip 站稳提醒：Flip 区穿越确认后，价格在这一侧站稳 FLIPHOLD_MIN 分钟 → 提醒一次（状态持续，不是入场信号）
+        self.flip_hold_min = f("FLIPHOLD_MIN", 15)
+        self.flip_hold_loud = b("FLIPHOLD_LOUD", True)        # 站稳提醒是否响铃（默认响；0 = 静音）
+        self.flip_hold_gap_s = f("FLIPHOLD_GAP_SECONDS", 240)     # 两个周期之间断档超过这么多秒 → 站稳计时清零（GitHub 每 15 分钟换一班，换班间隙通常 0.5–1.5 分钟，不能算断档）
+        self.flip_hold_end = s("FLIPHOLD_END", "15:30")       # 这个时间之后不再发站稳提醒（临近收盘的"站稳"已经没有参考价值）
+        self.quiet = b("QUIET", self.stage3)                  # 静默期：QUIET_UNTIL 之前，所有提醒 / 面板都不发（监控、状态、记录照常），缓存下来写进简报的"开盘以来发生的事"
+        self.quiet_until = s("QUIET_UNTIL", "09:55")
+        self.pre_brief = b("PRE_BRIEF", not self.stage3)      # 09:20 盘前简报（第五批起并入 09:55 简报，默认关；1 = 恢复）
+        self.open25 = b("OPEN25", self.stage3)                # 开盘区间 / 活跃度复核 / 概率底数：从"开盘 30 分钟（到 10:00）"改成"开盘 25 分钟（到 09:55）"
+        self.open_min = 25 if self.open25 else 30                # 开盘区间的分钟数（OPEN25 开 = 25，关 = 30）；放在 open25 后面，下面的 act_r25_pct 紧随其后
+        self.act_r25_pct = f("ACT_R25_PCT", 0.34)             # 25 分钟口径的活跃度线：65 天样本里和旧的 0.41%（30 分钟）挑出同样比例（约 18%）的日子
+        self.brief3 = b("BRIEF3", self.stage3)                # 简报改版：响铃卡片（三选一建议：可考虑 / 等条件 / 观望）+ 静音详情；0 = 阶段 2 的版面
+        self.review3 = b("REVIEW3", self.stage3)              # 收盘复盘精简：当天建议 vs 实际 + 每条提醒一行（有利 / 持平 / 不利）
+        self.review_band = f("REVIEW_BAND_PCT", 0.03)         # 复盘：+30 分钟方向收益在 ±这个值（%）以内算"持平"
+        self.advice_band = f("ADVICE_BAND_PCT", 0.15)         # 复盘："09:55 建议"对不对的带宽（%），和简报概率底数的 ±0.15% 同一条线
 
 
 # ----------------------------------------------------------------------------
@@ -566,7 +598,8 @@ class HTMLText(str):
 
 
 _TAG_RE = re.compile(r"<[^>]*>")
-LOUD_TIER_KINDS = ("conf", "conf_run", "single", "mega", "fastmove", "invalid", "countdown")
+LOUD_TIER_KINDS = ("conf", "conf_run", "single", "mega", "fastmove", "invalid", "countdown", "fliphold")
+QUIET_PASS_KINDS = ("brief", "brief2", "brief2s", "held")      # 静默期（QUIET_UNTIL 之前）里照常发出的类型：简报本身 + 静默期结束后补发的"开盘以来发生的事"
 
 
 def esc(x) -> str:
@@ -1272,9 +1305,9 @@ def save_state(path: str, st: dict) -> None:
 # 提醒复盘（收盘摘要用）：每条提醒按"提醒价"入场的现货收益
 # ----------------------------------------------------------------------------
 KIND_ICON = {"conf": "🔔", "conf_run": "🔁", "single": "⚡", "mega": "🐋", "fastmove": "💨", "invalid": "↩", "weak": "↩",
-             "pre": "👀", "countdown": "⏰", "brief": "🌅", "brief2": "🗞", "brief2s": "🌅"}
+             "pre": "👀", "countdown": "⏰", "brief": "🌅", "brief2": "🗞", "brief2s": "🌅", "fliphold": "📍", "held": "🔕"}
 KIND_NAME = {"conf": "共振", "conf_run": "共振延续", "single": "结构", "mega": "巨额单", "fastmove": "快速异动", "invalid": "失效", "weak": "转弱",
-             "pre": "预备", "countdown": "倒计时", "brief": "盘前简报", "brief2": "10:00简报", "brief2s": "10:00简报摘要"}
+             "pre": "预备", "countdown": "倒计时", "brief": "盘前简报", "brief2": "10:00简报", "brief2s": "10:00简报摘要", "fliphold": "Flip站稳", "held": "开盘以来"}
 
 
 def alert_scorecard(alerts, day_px, horizons=(15, 30, 60)):
@@ -1305,7 +1338,7 @@ def alert_scorecard(alerts, day_px, horizons=(15, 30, 60)):
             fav = [sg * (q - p) / p * 100 for q in path]
             mfe, mae, last = max(max(fav), 0.0), min(min(fav), 0.0), sg * (last_p - p) / p * 100
         rows.append({"t": a["t"], "k": a.get("k"), "d": d, "p": p, "ret": ret, "last": last, "mfe": mfe, "mae": mae,
-                     "silent": bool(a.get("s"))})
+                     "silent": bool(a.get("s")), "q": bool(a.get("q"))})
     return rows, skipped
 
 
@@ -1543,6 +1576,30 @@ B2_LAWS = {"n": 25285, "kurt": 22.5, "p4": 0.74, "p4_normal": 0.0063, "x4": 117,
            "u_open": 1.79, "u_open_vol": 2.15, "u_late": 0.94, "u_late_vol": 1.39,        # 日内 U 型：开盘半小时 / 14:30–15:30 相对午盘（11:30–14:00）的 |1分钟涨跌| 和成交量倍数
            "r30_t1": 0.26, "r30_t2": 0.35, "rest": (0.69, 0.75, 1.20), "r30_corr": 0.54}   # 开盘30分钟振幅（占开盘价 %）的三分位；三档对应的"10:00→收盘 最高-最低差"平均（%）；两者的相关系数（95% 区间约 0.34–0.69）
 
+# 第五批（阶段 3）：简报提前到 09:55，"开盘区间 / 复核 / 概率底数"相应从开盘 30 分钟改成开盘 25 分钟（09:30–09:55）。
+# 用同一份 65 个交易日的 SPY 1 分钟线、同一套算法重算（先在 30 分钟口径上复算：三分位 0.26/0.34、三档均值 0.70/0.74/1.20、相关 0.54、底数 20/23/22，
+# 和上面旧数字一致，所以算法没有偏；25 分钟口径的结果如下）。收盘 = 15:59 那根的收盘价，"09:55 价格" = 09:54 那根的收盘价。
+B2_BASE["ref"] = "10:00"
+B2_BASE25 = {"n": 65, "start": "2026-08-03", "end": "2026-11-20", "thr": 0.15, "up": 22, "down": 21, "range": 22, "ref": "09:55"}
+B2_LAWS25 = dict(B2_LAWS, r30_t1=0.23, r30_t2=0.33, rest=(0.65, 0.81, 1.22), r30_corr=0.49, ci="0.28–0.66")      # 三分位 / 三档"09:55→收盘 最高-最低差"平均 / 相关系数（95% 区间约 0.28–0.66）
+
+
+def b2_open_min(cfg) -> int:
+    return 25 if getattr(cfg, "open25", False) else 30
+
+
+def b2_open_lbl(cfg) -> str:
+    return f"开盘{b2_open_min(cfg)}分钟"
+
+
+def b2_base(cfg) -> dict:
+    return B2_BASE25 if getattr(cfg, "open25", False) else B2_BASE
+
+
+def b2_laws(cfg) -> dict:
+    return B2_LAWS25 if getattr(cfg, "open25", False) else B2_LAWS
+
+
 B2_WINDOWS = ((dtime(9, 30), dtime(10, 45), "早盘黄金窗口"), (dtime(10, 45), dtime(11, 30), "早盘后段"), (dtime(11, 30), dtime(13, 30), "午盘低效区"),
               (dtime(13, 30), dtime(14, 30), "午后过渡"), (dtime(14, 30), dtime(15, 50), "尾盘窗口"), (dtime(15, 50), dtime(16, 0), "收盘前"))
 
@@ -1642,7 +1699,7 @@ def parse_bars_ext(raw) -> list:
     return [out[k] for k in sorted(out)]
 
 
-def b2_bar_summary(bars: list, day: date, now_ts: float):
+def b2_bar_summary(bars: list, day: date, now_ts: float, open_min: int = 30):
     """今天的 5 分钟线 → 摘要（没有常规时段数据返回 None）：
     pre（盘前最后一根的收盘价 / 结束时间）、open（09:30 那根的开盘价）、last / last_t（最新一根的收盘价 / min(结束时间, 取数时间)）、
     vwap（常规时段典型价 × 成交量加权）、orb_hi / orb_lo（09:30–10:00 开盘区间，至少 4 根才算）、hi / lo（常规时段最高 / 最低）。"""
@@ -1663,7 +1720,7 @@ def b2_bar_summary(bars: list, day: date, now_ts: float):
     if vol > 0:
         out["vwap"] = sum(((b["h"] + b["l"] + b["c"]) / 3.0) * b["v"] for b in reg) / vol
     t0 = datetime.combine(day, dtime(9, 30), tzinfo=ET).timestamp()
-    orb = [b for b in reg if t0 <= b["t"] < t0 + 1800]
+    orb = [b for b in reg if t0 <= b["t"] < t0 + open_min * 60]
     if len(orb) >= 4:
         out["orb_hi"], out["orb_lo"] = max(b["h"] for b in orb), min(b["l"] for b in orb)
     return out
@@ -2103,7 +2160,7 @@ def collect_brief2(cfg: Cfg, uw, pub, now: datetime, spot=None, budget_s: float 
             bars, variant, dl = fetch_bars_5m(uw, s_, day, prefer, deadline)
             if variant and prefer is None:
                 prefer = variant
-            sm = b2_bar_summary(bars, day, now_ts) if bars else None
+            sm = b2_bar_summary(bars, day, now_ts, b2_open_min(cfg)) if bars else None
             if sm:
                 out["bars"][s_] = sm
                 dg["bars_" + s_] = "ok"
@@ -2255,7 +2312,7 @@ def b2_intermarket(data: dict, now_ts: float) -> dict:
 B2_CAP_PP = 15            # 每个结果（偏多 / 偏空 / 震荡）相对底数的最大调整幅度（百分点）
 
 
-def b2_probability(px, vwap, orb_hi, orb_lo, flip, im: dict) -> dict:
+def b2_probability(px, vwap, orb_hi, orb_lo, flip, im: dict, lbl: str = "开盘30分钟") -> dict:
     """10:00→收盘 偏多 / 偏空 / 震荡 的粗略概率 = 底数（65 日实测，上下对称化）+ 几条盘面信息的调整（每条的幅度是我主观定的，没有用历史数据校准）。
     调整逐条列出来；每个结果的合计调整限制在 ±15 个百分点以内；结果取整后合计 100，最低不低于 5%。
     返回 {"base": (多, 空, 震荡), "lines": [(说明, 多, 空, 震荡)], "adj": (多, 空, 震荡), "final": (多, 空, 震荡), "capped": 是否触顶}。"""
@@ -2271,11 +2328,11 @@ def b2_probability(px, vwap, orb_hi, orb_lo, flip, im: dict) -> dict:
             lines.append((f"价格贴着 VWAP（{gap:+.2f}%）", 0, 0, 0))
     if px and orb_hi is not None and orb_lo is not None:
         if px > orb_hi:
-            lines.append(("价格在开盘30分钟区间上方", 4, -2, -2))
+            lines.append((f"价格在{lbl}区间上方", 4, -2, -2))
         elif px < orb_lo:
-            lines.append(("价格在开盘30分钟区间下方", -2, 4, -2))
+            lines.append((f"价格在{lbl}区间下方", -2, 4, -2))
         else:
-            lines.append(("价格还在开盘30分钟区间内", -2, -2, 4))
+            lines.append((f"价格还在{lbl}区间内", -2, -2, 4))
     if px and flip is not None:
         if px >= flip:
             lines.append(("现价在 Flip 之上（正Gamma）", -2, -2, 4))
@@ -2653,7 +2710,8 @@ def b2_struct_segs(ctx: dict, levels: list) -> list:
         exps = ctx.get("x0_exps") or []
         inc = f"，含 {'、'.join(exps)}" if scope != "0DTE" and exps else ""
         segs.append(("t", f"{scope}情况（UW 汇总{inc}｜当日累计，{hm(parse_iso(x0['fetched'])) if x0.get('fetched') else '时间不详'}）：买方权利金 Call {money(x0['ca'])}｜Put {money(x0['pa'])}"
-                          f"（CALL : PUT = {ratio_text(x0['ca'], x0['pa'])}）｜卖方 Call {money(x0['cb'])}｜Put {money(x0['pb'])}"))
+                          f"（CALL : PUT = {ratio_text(x0['ca'], x0['pa'])}）｜卖方 Call {money(x0['cb'])}｜Put {money(x0['pb'])}"
+                          + (f"｜⚠ 这一刻没读到新数据，沿用 {ctx['x0_age']} 分钟前的汇总" if ctx.get("x0_age") else "")))
     else:
         segs.append(("t", f"{scope}情况：数据不可用（UW 的 {scope} 买卖汇总这一刻没读到）"))
     return segs
@@ -2662,10 +2720,10 @@ def b2_struct_segs(ctx: dict, levels: list) -> list:
 def b2_prob_segs(ctx: dict, prob: dict, im: dict, dims: dict, trig: dict) -> list:
     """量化概率判断：偏多 / 偏空 / 震荡的概率 + 推理依据 + 今天的关键触发价位和需要等待的结构确认信号。"""
     cfg = ctx["cfg"]
-    bs = B2_BASE
+    bs = b2_base(cfg)
     segs = [("b", "【3 量化概率判断｜简报时刻→收盘】")]
     b = prob["base"]
-    segs.append(("t", f"底数（样本数 {bs['n']} 个交易日，{bs['start']}～{bs['end']}，SPY 1分钟线）：收盘较 10:00 涨/跌 ≥{bs['thr']:g}% 算偏多/偏空，其间算震荡 → 实测 {bs['up']}/{bs['down']}/{bs['range']} 天"
+    segs.append(("t", f"底数（样本数 {bs['n']} 个交易日，{bs['start']}～{bs['end']}，SPY 1分钟线）：收盘较 {bs.get('ref', '10:00')} 涨/跌 ≥{bs['thr']:g}% 算偏多/偏空，其间算震荡 → 实测 {bs['up']}/{bs['down']}/{bs['range']} 天"
                       f"（{round(bs['up'] * 100.0 / bs['n'])}%/{round(bs['down'] * 100.0 / bs['n'])}%/{round(bs['range'] * 100.0 / bs['n'])}%）；"
                       f"上下只差 {abs(bs['up'] - bs['down'])} 天、小于抽样误差（65 天样本的一个标准误约 ±6 个百分点），所以对称化成 {b[0]}/{b[1]}/{b[2]}。"
                       "注意：这段时间 SPY 从约 753 跌到约 691，是一段下跌期，样本偏小、偏空，只当参照物。"))
@@ -2753,7 +2811,7 @@ def b2_comment_segs(ctx: dict, prob: dict, im: dict, trig: dict, dims: dict | No
     if spy.get("vwap") and P:
         pos.append(f"在 VWAP（{spy['vwap']:.2f}）{'之上' if P > spy['vwap'] else '之下'}")
     if spy.get("orb_hi") is not None and P:
-        pos.append("开盘30分钟区间" + ("上方" if P > spy["orb_hi"] else ("下方" if P < spy["orb_lo"] else "内部")))
+        pos.append(b2_open_lbl(ctx["cfg"]) + "区间" + ("上方" if P > spy["orb_hi"] else ("下方" if P < spy["orb_lo"] else "内部")))
     side = ctx.get("flip_side")
     reg = ("现价在 Flip 之上（正Gamma），做市商倾向抑制波动、突破容易被拉回" if side == "above" else
            ("现价在 Flip 之下（负Gamma），做市商倾向放大波动、破位容易走成趋势" if side == "below" else ""))
@@ -2805,7 +2863,8 @@ def b2_comment_segs(ctx: dict, prob: dict, im: dict, trig: dict, dims: dict | No
 def b2_rules_segs(ctx: dict, levels: list) -> list:
     """出手纪律（来自你给的文档，经验法则、没有用本程序数据验证）+ 三条"物理定律"的实测强度（65 个交易日 SPY 1 分钟线）。"""
     spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
-    L = B2_LAWS
+    L = b2_laws(ctx["cfg"])
+    olb, ref_hm = b2_open_lbl(ctx["cfg"]), b2_base(ctx["cfg"]).get("ref", "10:00")
     vw = f"VWAP {spy['vwap']:.2f}" if spy.get("vwap") else "VWAP"
     lo = f"开盘区间低 {spy['orb_lo']:.2f}" if spy.get("orb_lo") is not None else "开盘区间低"
     hi = f"开盘区间高 {spy['orb_hi']:.2f}" if spy.get("orb_hi") is not None else "开盘区间高"
@@ -2820,8 +2879,8 @@ def b2_rules_segs(ctx: dict, levels: list) -> list:
         r30p = (spy["orb_hi"] - spy["orb_lo"]) / spy["open"] * 100.0
         k = 0 if r30p < L["r30_t1"] else (1 if r30p < L["r30_t2"] else 2)
         rest = L["rest"]
-        clus = (f"今天开盘30分钟振幅 {r30p:.2f}%，落在样本的「{('偏小', '中间', '偏大')[k]}档」（样本三分位 {L['r30_t1']:.2f}% / {L['r30_t2']:.2f}%）；样本里同一档的日子，10:00 到收盘这段的最高-最低差平均 {rest[k]:.2f}%"
-                f"（三档依次 {rest[0]:.2f}% / {rest[1]:.2f}% / {rest[2]:.2f}%；两者相关系数 {L['r30_corr']:.2f}，65 天样本的 95% 区间约 0.34–0.69）。")
+        clus = (f"今天{olb}振幅 {r30p:.2f}%，落在样本的「{('偏小', '中间', '偏大')[k]}档」（样本三分位 {L['r30_t1']:.2f}% / {L['r30_t2']:.2f}%）；样本里同一档的日子，{ref_hm} 到收盘这段的最高-最低差平均 {rest[k]:.2f}%"
+                f"（三档依次 {rest[0]:.2f}% / {rest[1]:.2f}% / {rest[2]:.2f}%；两者相关系数 {L['r30_corr']:.2f}，65 天样本的 95% 区间约 {L.get('ci', '0.34–0.69')}）。")
     segs.append(("t", f"1 肥尾（幂律）：单分钟涨跌超过 4σ 的占 {L['p4']:.2f}%，正态分布只应有 {L['p4_normal']:.4f}%（约 {L['x4']} 倍）；峰值厚度（峰度）{L['kurt']:.1f}，正态 = 3 → "
                       "极端波动比直觉多得多：止损留余量，别把\"预期波动\"当边界。\n"
                       f"2 波动聚集：去掉日内节奏后，|1分钟涨跌| 的自相关 1 分钟滞后 {L['acf1']:.2f}、30 分钟 {L['acf30']:.2f}、60 分钟 {L['acf60']:.2f}；日振幅隔天自相关 {L['acf_day']:.2f} → 大波动后面更可能还是大波动。" + clus + "\n"
@@ -2842,7 +2901,7 @@ def b2_sections(ctx: dict) -> dict:
     if flip is None:
         flip = (ctx.get("prim") or {}).get("flip")
     px = P if P is not None else None
-    prob = b2_probability(px, spy.get("vwap"), spy.get("orb_hi"), spy.get("orb_lo"), flip, im)
+    prob = b2_probability(px, spy.get("vwap"), spy.get("orb_hi"), spy.get("orb_lo"), flip, im, b2_open_lbl(ctx["cfg"]))
     td_ = data.get("tide")
     if td_ and ctx["now"].timestamp() - (td_.get("last_t") or 0) > 1200.0:        # Tide 最新一点超过 20 分钟 = 过旧，订单流维度不用它（和跨资产打分的口径一致）
         td_ = None
@@ -2914,6 +2973,358 @@ def b2_pack(cfg: Cfg, ctx: dict, res: dict, limit: int = 3500) -> list:
 
 
 # ----------------------------------------------------------------------------
+# 第五批（阶段 3）：简报改版 —— 响铃卡片（三选一建议：可考虑 / 等条件 / 观望）+ 静音详情（约 35 行）
+# ----------------------------------------------------------------------------
+# 建议的判定是一张"清单"，来自你文档里的出手前提（三维共振 + 结构位 + 避开数据公布窗口），阈值是经验取值、没有用历史数据校准：
+#   对每个方向（偏多 / 偏空）看 5 个条件：① 价格走出开盘区间 ② 价格在 VWAP 同侧 ③ 价格在 Flip 同侧 ④ 订单流同向 ⑤ 跨资产同向；
+#   另有一道"闸门"：10 分钟内就有 ≥★★★ 的数据公布 → 不给"可考虑"。
+#   可考虑 = 5 项全部满足且闸门没关；等条件 = 某个方向满足 ≥3 项（写明满足了哪几项、还差哪几项）；观望 = 其余（写明理由）。
+B3_NAMES = ("走出开盘区间", "VWAP同侧", "Flip同侧", "订单流同向", "跨资产同向")
+B3_GATE_MIN = 10          # 闸门：≥★★★ 数据在这么多分钟内公布 → 先别上
+B3_WAIT_MIN = 3           # "等条件"：某个方向至少满足这么多项
+
+B3_READ_RULES = [
+    (r"\bcpi\b|consumer price|\bppi\b|producer price|\bpce\b|personal (income|consumption|spending)|avg hourly|average hourly", "hot"),
+    (r"non-?farm|payrolls?|employment situation|^employment report|unemployment rate|\badp\b|jolts|job openings|jobless claims|unemployment claims|initial claims", "labor"),
+    (r"fomc|interest rate decision|press conference|median fed funds|dot plot|summary of economic projections|\bminutes\b", "fed"),
+    (r"\bism\b|institute for supply|retail sales|\bgdp\b|gross domestic|s&p global|markit|pmi|durable goods|factory orders|construction spending|consumer (confidence|sentiment)|michigan|umich|beige book", "growth"),
+    (r"auction", "auction"),
+]
+B3_READ_TEXT = {
+    "hot": "高于预期=利空｜低于预期=利多",
+    "labor": "就业偏强=常读成利空｜偏弱=常读成利多（担心衰退时反过来）",
+    "fed": "偏鹰=利空｜偏鸽=利多",
+    "growth": "高于预期=利多｜低于预期=利空（价格分项过热时可能反过来）",
+    "auction": "需求弱=利空｜需求强=利多",
+}
+
+
+def b3_reading(ev: dict) -> str:
+    """日历事件 → 一句"利多 / 利空"读法（经验规则）；官员讲话按"鹰 / 鸽"；没有规则的次要数据写空串。"""
+    nm = (ev.get("name") or "").lower()
+    if b2_is_speaker(ev):
+        return B3_READ_TEXT["fed"]
+    for pat, key in B3_READ_RULES:
+        if re.search(pat, nm):
+            return B3_READ_TEXT[key]
+    return ""
+
+
+def b3_conditions(ctx: dict, res: dict) -> dict:
+    """{"up": [5 个状态], "down": [...]}：每项 (True=满足 / False=不满足 / None=数据缺失, 说明)。顺序同 B3_NAMES。"""
+    cfg, data = ctx["cfg"], ctx["data"]
+    spy = (data.get("bars") or {}).get("SPY") or {}
+    P = ctx.get("P")
+    vw, hi, lo = spy.get("vwap"), spy.get("orb_hi"), spy.get("orb_lo")
+    om = b2_open_min(cfg)
+    flip, side = ctx.get("flip"), ctx.get("flip_side")
+    if flip is None:
+        flip = (ctx.get("prim") or {}).get("flip")
+    dims, im, x0 = res["dims"], res["im"], ctx.get("x0")
+    out = {}
+    for d, sg in (("up", 1), ("down", -1)):
+        c = []
+        if P is None or hi is None or lo is None:
+            c.append((None, f"开盘{om}分钟区间数据缺失"))
+        elif (P > hi) if sg > 0 else (P < lo):
+            c.append((True, f"现价 {P:.2f} 已{'上破' if sg > 0 else '下破'}开盘{om}分钟区间{'高' if sg > 0 else '低'} {(hi if sg > 0 else lo):.2f}"))
+        elif lo <= P <= hi:
+            c.append((False, f"现价 {P:.2f} 还在开盘{om}分钟区间 {lo:.2f}–{hi:.2f} 内（要{'站上' if sg > 0 else '跌破'} {(hi if sg > 0 else lo):.2f}）"))
+        else:
+            c.append((False, f"现价 {P:.2f} 在开盘{om}分钟区间{'下' if sg > 0 else '上'}方（方向相反）"))
+        if P is None or vw is None:
+            c.append((None, "VWAP 数据缺失"))
+        else:
+            ok = (P > vw) if sg > 0 else (P < vw)
+            c.append((ok, f"现价在 VWAP {vw:.2f} {'之上' if P > vw else '之下'}" + ("" if ok else "（方向相反）")))
+        if side in ("above", "below"):
+            ok = (side == "above") == (sg > 0)
+            c.append((ok, f"现价在 Flip{'' if flip is None else ' ' + format(flip, '.2f')} {'上方' if side == 'above' else '下方'}" + ("" if ok else "（方向相反）")))
+        elif flip is not None and P is not None:
+            ok = (P >= flip) == (sg > 0)
+            c.append((ok, f"现价在 Flip {flip:.2f} {'之上' if P >= flip else '之下'}（未确认穿越）" + ("" if ok else "（方向相反）")))
+        else:
+            c.append((None, "Flip 数据缺失"))
+        have_flow = bool(x0 and x0.get("ca") is not None and x0.get("pa") is not None and x0["ca"] > 0 and x0["pa"] > 0) or bool(ctx["data"].get("tide"))
+        if not have_flow:
+            c.append((None, "订单流数据缺失"))
+        else:
+            ok = dims["flow"] == sg
+            rt = f"{ctx.get('scope') or '0DTE'}买方 CALL : PUT = {ratio_text(x0['ca'], x0['pa'])}" if x0 and x0.get("ca") is not None else "Market Tide"
+            c.append((ok, ("订单流同向（" if ok else "订单流没有同向（") + rt + "）"))
+        if im.get("n", 0) < 3:
+            c.append((None, f"跨资产数据不足（{im.get('n', 0)} 项有数据，不到 3 项）"))
+        else:
+            ok = dims["inter"] == sg
+            c.append((ok, ("跨资产同向" if ok else "跨资产没有同向") + f"（合计 {im['score']:+d}，{im['n']} 项）"))
+        out[d] = c
+    return out
+
+
+def b3_advice(ctx: dict, res: dict) -> dict:
+    """三选一建议。返回 {"k": consider|wait|watch, "d": up|down|None, "label", "ok": [已满足短名], "miss": [(短名, 说明)], "why": 观望理由, "n": (多满足数, 空满足数), "gate": 闸门说明或空, "conds"}。"""
+    cfg, P = ctx["cfg"], ctx.get("P")
+    conds = b3_conditions(ctx, res)
+    cnt = {d: sum(1 for st, _ in conds[d] if st) for d in ("up", "down")}
+    om = b2_open_min(cfg)
+    nxt, _last = b2_next_event(ctx)
+    gate = ""
+    if nxt:
+        mins = (nxt[0] - ctx["now"]).total_seconds() / 60.0
+        if 0 <= mins <= B3_GATE_MIN:
+            gate = f"{hm(nxt[0])} 的 {b2_event_label(ctx, nxt)}（{b2_stars(nxt[1])}）约 {max(1, int(round(mins)))} 分钟后公布，先等公布后约 5 分钟、看结构是否仍然成立"
+    adv = {"k": "watch", "d": None, "ok": [], "miss": [], "why": "", "n": (cnt["up"], cnt["down"]), "gate": gate, "conds": conds,
+           "px": P, "label": "观望"}
+    if P is None:
+        adv["why"] = "现价读不到，没法判断位置"
+        return adv
+    d = "up" if cnt["up"] > cnt["down"] else ("down" if cnt["down"] > cnt["up"] else None)
+    lead = cnt[d] if d else max(cnt.values())
+    if d and lead >= B3_WAIT_MIN:
+        adv["d"] = d
+        adv["ok"] = [B3_NAMES[i] for i, (st, _) in enumerate(conds[d]) if st]
+        adv["miss"] = [(B3_NAMES[i], txt) for i, (st, txt) in enumerate(conds[d]) if not st]
+        if lead == len(B3_NAMES) and not gate:
+            adv["k"], adv["label"] = "consider", "可考虑"
+        else:
+            adv["k"], adv["label"] = "wait", "等条件"
+            if gate:
+                adv["miss"].append(("数据窗口", gate))
+        return adv
+    why = []
+    spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+    hi, lo, vw = spy.get("orb_hi"), spy.get("orb_lo"), spy.get("vwap")
+    if hi is not None and lo is not None and lo <= P <= hi:
+        why.append(f"价格还在开盘{om}分钟区间内（{lo:.2f}–{hi:.2f}）")
+    if vw and abs(P - vw) / vw * 100.0 < 0.03:
+        why.append("贴着 VWAP")
+    if res["dims"].get("dir") == "mixed":
+        why.append("结构 / 订单流 / 跨资产信号多空分歧")
+    gaps = [txt for d_ in ("up", "down") for st, txt in conds[d_] if st is None]
+    if len(set(gaps)) >= 3:
+        why.append("盘面数据缺失较多")
+    why.append(f"偏多方向只满足 {cnt['up']}/5、偏空方向 {cnt['down']}/5，都不到 {B3_WAIT_MIN} 项")
+    adv["why"] = "；".join(why)
+    return adv
+
+
+def b3_advice_head(adv: dict) -> str:
+    dl = {"up": "偏多", "down": "偏空"}.get(adv.get("d"), "")
+    return {"consider": f"✅ 可考虑（{dl}）", "wait": f"⏳ 等条件（{dl}）", "watch": "⏸ 观望"}[adv["k"]]
+
+
+def b3_summary_segs(ctx: dict, res: dict, adv: dict, n_msgs: int) -> list:
+    """响铃卡片（约 10 行）：第 1 行 = 标题 + 建议（手机锁屏预览），第 2 行 = 价格 + 一句理由。"""
+    cfg, now, P = ctx["cfg"], ctx["now"], ctx.get("P")
+    u, d, r = res["prob"]["final"]
+    chg = f"（{(P - ctx['prev']) / ctx['prev'] * 100.0:+.2f}% 较前收）" if (P is not None and ctx.get("prev")) else ""
+    px = (f"{P:.2f}{chg}" + ("（5分钟线）" if ctx.get("P_src") else "")) if P is not None else "现价不可用"
+    segs = [("b", f"🌅 {cfg.symbol} 简报 {hm(now)} ET｜建议：{b3_advice_head(adv)}")]
+    if adv["k"] == "watch":
+        segs.append(("t", f"SPY {px}｜{adv['why']}"))
+    else:
+        dl = {"up": "偏多", "down": "偏空"}[adv["d"]]
+        segs.append(("t", f"SPY {px}｜{dl}方向 {adv['n'][0] if adv['d'] == 'up' else adv['n'][1]}/5 项条件满足"
+                          + ("，全部到位" if adv["k"] == "consider" else "，还没到位")))
+        if adv["ok"]:
+            segs.append(("t", "✓ 已满足：" + "、".join(adv["ok"])))
+        if adv["miss"]:
+            segs.append(("t", "✗ 还差：" + "；".join(f"{nm}（{txt}）" if nm != "数据窗口" else txt for nm, txt in adv["miss"])))
+        if adv["k"] == "consider":
+            spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+            vw = spy.get("vwap")
+            if vw:
+                segs.append(("t", f"离场参考（你的纪律）：{'多' if adv['d'] == 'up' else '空'}单{'跌破' if adv['d'] == 'up' else '站上'} VWAP {vw:.2f} 就走；动能停滞（3 根 1 分钟不创新高 / 新低）也走"))
+    segs.append(("t", f"倾向（主观估计、未校准）：偏多 {u}%｜偏空 {d}%｜震荡 {r}%" + ("（⚠ 盘面数据缺失，只是历史底数）" if not res["prob"]["lines"] else "")))
+    nxt, last = b2_next_event(ctx)
+    ev = (f"{hm(nxt[0])} {b2_event_label(ctx, nxt)}（{b2_stars(nxt[1])}）" if nxt else ("今天没有 ★★★ 以上的后续数据" if ctx.get("cal") and ctx["cal"].get("ok") else "日历数据不可用"))
+    if last:
+        ev = f"刚过 {hm(last[0])} {b2_event_label(ctx, last)}（{b2_stars(last[1])}）" + (f"，接着 {ev}" if nxt else "")
+    trig = res["trig"]
+    tg = []
+    if trig["up"]:
+        tg.append(f"站上 {trig['up'][0][0]:.2f} 偏多")
+    if trig["down"]:
+        tg.append(f"跌破 {trig['down'][0][0]:.2f} 偏空")
+    segs.append(("t", f"下一个重点：{ev}" + (("｜" + "、".join(tg)) if tg else "")))
+    held = ctx.get("held") or []
+    if ctx.get("quiet"):
+        segs.append(("t", (f"开盘以来：{len(held)} 条提醒当时没推送，已列在后面的静音消息里" if held else f"开盘以来（{cfg.win_start}–{cfg.quiet_until}）：没有触发任何提醒")))
+    segs.append(("t", f"详情在后面 {n_msgs} 条静音消息；这是按清单整理的参考，不是买卖指令。"))
+    return segs
+
+
+def b3_held_segs(ctx: dict) -> list:
+    cfg = ctx["cfg"]
+    if not ctx.get("quiet"):
+        return []
+    held = ctx.get("held") or []
+    segs = [("b", f"【开盘以来发生的事｜{cfg.win_start}–{cfg.quiet_until} 静默期，当时没推送】")]
+    ft = ctx.get("first_t")
+    late = ft is not None and ft.astimezone(ET).time() > (datetime.combine(date(2000, 1, 3), parse_hhmm(cfg.win_start)) + timedelta(minutes=5)).time()
+    if late:                                           # 脚本开盘后才开始运行：之前发生的事没有记录，不能写"没有触发任何提醒"
+        segs.append(("t", ("\n".join(held) + "\n" if held else "") + f"（脚本 {hm(ft)} 才开始运行，在此之前的情况没有记录。）"))
+    else:
+        segs.append(("t", "\n".join(held) if held else "没有触发任何提醒。"))
+    return segs
+
+
+_B3_IDX = (("N225", "日经"), ("HSI", "恒生"), ("SSEC", "上证"), ("DAX", "DAX"), ("FTSE", "FTSE"), ("STOXX", "欧洲50"))
+
+
+def b3_data_segs(ctx: dict) -> list:
+    """数据表（精简）：SPY / ES / VIX / 美债 / 美元 / 原油各一行；亚欧指数合并成一行。"""
+    rows, missing = b2_data_rows(ctx)
+    idx_names = {"日经225", "恒生", "上证", "DAX", "FTSE100", "欧洲50"}
+    rows = [r for r in rows if r[:12].strip() not in idx_names]
+    pub = ctx["data"].get("pub") or {}
+    parts = []
+    for key, nm in _B3_IDX:
+        q = pub.get(key) or {}
+        if q.get("v") is not None and q.get("prev"):
+            parts.append(f"{nm} {(q['v'] - q['prev']) / q['prev'] * 100.0:+.2f}%")
+    segs = [("b", "【数据表｜较前收涨跌】"), ("t", "来源 U=UW Y=Yahoo C=CNBC 档=前一日存档｜●15分钟内 ○较旧/已收盘｜* = 没有前收、较今日开盘")]
+    segs.append(("pre", rows) if rows else ("t", "（没有任何可显示的行情）"))
+    if parts:
+        segs.append(("t", "隔夜亚欧：" + "｜".join(parts)))
+    miss = [m for m in missing if not m.startswith("隔夜亚欧")] + [m for m in missing if m.startswith("隔夜亚欧")]
+    if miss:
+        segs.append(("t", "数据不可用：" + "；".join(miss) + "（不拿旧数据或估算值顶替）"))
+    return segs
+
+
+def b3_three_segs(ctx: dict, im: dict) -> list:
+    by = {it[0]: it for it in im["items"]}
+    segs = [("b", "【前瞻三剑客】")]
+    segs.append(("t", "① $TICK：无数据源（UW 和免费公开源都没有；想看请自己在 TradingView 看 USI:TICK）。"))
+    segs.append(("t", "② " + by["HYG"][3]))
+    segs.append(("t", "③ " + by["TIDE"][3]))
+    segs.append(("t", "   " + by["QQQ"][3] + "｜" + by["SMH"][3]))
+    segs.append(("t", f"跨资产合计 {im['score']:+d}（{im['n']}/7 项有数据；>0 偏风险偏好，<0 偏避险；阈值是经验取值）"))
+    return segs
+
+
+def b3_cal_segs(ctx: dict) -> list:
+    """今天的数据日历：时间｜星级｜项目｜预期｜前值｜读法（利多 / 利空是经验规则）。UW 不给实际值，所以不写"实际"。"""
+    now, cal = ctx["now"], ctx.get("cal")
+    segs = [("b", "【今天的数据｜ET｜UW 日历】")]
+    if not cal or not cal.get("ok") or cal.get("date") != ctx["day"]:
+        segs.append(("t", f"数据不可用：UW 经济日历读不到（{(cal or {}).get('err') or '没取到'}）。请自己对一下官方日历。"))
+        return segs
+    rows = []
+    for ev in cal.get("events") or []:
+        t = parse_iso(ev.get("t"))
+        if t is not None:
+            n, note = b2_event_stars(ev)
+            rows.append((t, n, note, ev))
+    if not rows:
+        segs.append(("t", "今天 UW 日历里没有登记的定时事件。"))
+        return segs
+    big = sorted([r for r in rows if r[1] >= 2], key=lambda r: (-r[1], r[0]))[:8]
+    big.sort(key=lambda r: r[0])
+    omit = len(rows) - len(big)
+    lines = []
+    for t, n, note, ev in big:
+        spk = b2_is_speaker(ev) and not re.search(r"press conference", (ev.get("name") or "").lower())
+        nm = short_speaker(ev["name"]) if spk else ev["name"][:36]
+        nums = "" if spk else f"｜预期 {b2_numfmt(ev.get('fc')) or '—'}｜前值 {b2_numfmt(ev.get('prev')) or '—'}"
+        rd = b3_reading(ev)
+        lines.append(f"{hm(t)} {b2_stars(n)} {nm}{nums}" + ("" if t.timestamp() > now.timestamp() else "｜已公布")
+                     + (f"\n      读法：{rd}" if rd and n >= 3 else ""))
+    segs.append(("t", "\n".join(lines)))
+    if omit:
+        segs.append(("t", f"（另有 {omit} 项 ★ 级次要数据未列出）"))
+    segs.append(("t", "星级：★★★★★非农/CPI/FOMC｜★★★★PCE/ISM/零售/GDP/主席讲话｜★★★初请/PPI/JOLTS/ADP/有投票权官员｜★★及以下次要。"
+                      "读法是经验规则、会随市场当时的主线反过来；UW 不给实际值，数字请对照官方发布。"))
+    return segs
+
+
+def b3_earn_news_segs(ctx: dict) -> list:
+    data, now = ctx["data"], ctx["now"]
+    segs = [("b", "【财报与新闻】")]
+    e = data.get("earn")
+    if e is None:
+        segs.append(("t", "盘前财报：数据不可用。"))
+    elif not e["top"]:
+        segs.append(("t", "盘前财报：没有标普500 / 大权重股。"))
+    else:
+        segs.append(("t", "盘前财报：" + "；".join(f"{'🔹' if x['mega'] else ''}{x['sym']}" + (f"（预期EPS {x['eps']:.2f}" + (f"｜实际 {x['act']:.2f}" if x.get('act') is not None else "") + ")" if x.get("eps") is not None else "")
+                                            for x in e["top"]) + (f"；另 {e['more']} 家" if e.get("more") else "")))
+    ah = data.get("earn_ah")
+    if ah is None:
+        segs.append(("t", "盘后财报：数据不可用。"))
+    elif ah["top"]:
+        segs.append(("t", "盘后财报：" + "、".join(f"🔹{x['sym']}" for x in ah["top"]) + "（尾盘前后留意）"))
+    else:
+        segs.append(("t", "盘后财报：没有大权重股。"))
+    nw = data.get("news")
+    if nw is None:
+        segs.append(("t", "重大新闻：数据不可用。"))
+    else:
+        items = (nw.get("items") or [])[:5]
+        segs.append(("t", ("重大新闻（UW 标重大、已滤掉新闻稿，近似筛选，请自己扫一眼头条）：\n" + "\n".join(f"{b2_tstr(x['t'], now)} {x['text']}" + (f"（{x['src']}）" if x.get('src') else "") for x in items))
+                     if items else "重大新闻：这一批里没有。"))
+    return segs
+
+
+def b3_prob_segs(ctx: dict, res: dict) -> list:
+    cfg, prob = ctx["cfg"], res["prob"]
+    bs, b = b2_base(cfg), prob["base"]
+    segs = [("b", f"【概率｜{bs.get('ref', '10:00')}→收盘｜主观估计、未校准】")]
+    segs.append(("t", f"底数 {b[0]}/{b[1]}/{b[2]}：{bs['n']} 个交易日样本里收盘较 {bs.get('ref', '10:00')} 涨/跌 ≥{bs['thr']:g}% 的天数 {bs['up']}/{bs['down']}/{bs['range']}（偏多/偏空/震荡），"
+                      "上下只差 1–3 天、小于抽样误差，所以对称化；样本偏下跌期、偏小，只当参照。"))
+    if prob["lines"]:
+        segs.append(("t", "盘面调整（幅度是我主观定的，单位：百分点）：\n" + "\n".join(f"· {txt}：多{du:+d} 空{dd:+d} 震{dr:+d}" for txt, du, dd, dr in prob["lines"])))
+    f = prob["final"]
+    segs.append(("b", f"→ 偏多 {f[0]}%｜偏空 {f[1]}%｜震荡 {f[2]}%"))
+    return segs
+
+
+def b3_rules_segs(ctx: dict, res: dict) -> list:
+    """三条规律压成一行（只说强弱，不预测方向）。"""
+    cfg = ctx["cfg"]
+    L = b2_laws(cfg)
+    spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+    ref_hm, olb = b2_base(cfg).get("ref", "10:00"), b2_open_lbl(cfg)
+    clus = ""
+    if spy.get("orb_hi") is not None and spy.get("orb_lo") is not None and spy.get("open"):
+        r30p = (spy["orb_hi"] - spy["orb_lo"]) / spy["open"] * 100.0
+        k = 0 if r30p < L["r30_t1"] else (1 if r30p < L["r30_t2"] else 2)
+        clus = f"今天{olb}振幅 {r30p:.2f}% = 样本「{('偏小', '中间', '偏大')[k]}档」，同档日子 {ref_hm}→收盘 最高-最低差均值 {L['rest'][k]:.2f}%"
+    txt = (f"三条规律（{b2_base(cfg)['n']} 天样本，只说强弱、不预测方向）：肥尾——单分钟涨跌 >4σ 占 {L['p4']:.2f}%（正态应 {L['p4_normal']:.4f}%），止损留余量；"
+           f"波动聚集——大波动后更可能还是大波动" + (f"（{clus}）" if clus else "") + f"；日内 U 型——开盘半小时 |涨跌| 是午盘的 {L['u_open']:.2f} 倍。")
+    return [("t", txt + DISCLAIMER)]
+
+
+def b3_struct_segs(ctx: dict, levels: list) -> list:
+    return b2_struct_segs(ctx, levels)
+
+
+def b3_sections(ctx: dict, res: dict) -> list:
+    """静音详情的各节（固定顺序）；某一节出错只影响那一节。"""
+    out_secs = []
+    levels = b2_levels(ctx)
+
+    def add(key, fn):
+        try:
+            segs = fn()
+            if segs:
+                out_secs.append((key, segs))
+        except Exception as e:  # noqa: BLE001
+            out_secs.append((key, [("t", f"⚠ 简报的「{key}」这一节生成出错（{type(e).__name__}），其余部分不受影响。")]))
+
+    add("开盘以来", lambda: b3_held_segs(ctx))
+    add("数据表", lambda: b3_data_segs(ctx))
+    add("日历", lambda: b3_cal_segs(ctx))
+    add("三剑客", lambda: b3_three_segs(ctx, res["im"]))
+    add("期权结构", lambda: b3_struct_segs(ctx, levels))
+    add("财报新闻", lambda: b3_earn_news_segs(ctx))
+    add("概率", lambda: b3_prob_segs(ctx, res))
+    add("规律", lambda: b3_rules_segs(ctx, res))
+    return out_secs
+
+
+# ----------------------------------------------------------------------------
 # 引擎：逐周期更新信号 → 事件 → 共振 → 推送队列
 # ----------------------------------------------------------------------------
 class Engine:
@@ -2958,12 +3369,20 @@ class Engine:
         self.new_events.append(e)
         return e
 
+    def quiet_now(self, now) -> bool:
+        """静默期（QUIET_UNTIL 之前、且在监控时段内）：提醒 / 面板都不发，先缓存，简报里一并列出。休市日、测试模式不受影响。"""
+        cfg = self.cfg
+        if not cfg.quiet or cfg.force_run or not in_window(now, cfg):
+            return False
+        return now.astimezone(ET).time() < parse_hhmm(cfg.quiet_until)
+
     def queue_push(self, now, kind, text, silent=False, P=None, d=None, brief=None):
         s, cfg = self.s, self.cfg
+        quiet = self.quiet_now(now) and kind not in QUIET_PASS_KINDS     # 静默期里的提醒不占"当日响铃上限"，也不记入响铃 / 静音条数（改记"缓存"）
         if cfg.loud_tiers:
             # 分级响铃（v2）：重要类型默认响铃（共振 / 快速异动 / 首次破位 / 0DTE 买方巨额单 / 失效），其余静音；
             # 每一类各有当日上限（只是防刷屏的保险），超出后自动转静音。是否静音由调用方按重要性决定。
-            if kind in LOUD_TIER_KINDS and not silent:
+            if kind in LOUD_TIER_KINDS and not silent and not quiet:
                 cap = cfg.fm_cap if kind == "fastmove" else cfg.type_cap
                 key = f"loud_{kind}"
                 if s["counters"].get(key, 0) >= cap:
@@ -2971,7 +3390,7 @@ class Engine:
                     text = add_footer(text, f"（今日「{KIND_NAME.get(kind, kind)}」已推送 {cap} 条带提示音，之后改为静音提示）")
                 else:
                     s["counters"][key] = s["counters"].get(key, 0) + 1
-        elif kind in ("conf", "single", "mega", "conf_run") and not silent:
+        elif kind in ("conf", "single", "mega", "conf_run") and not silent and not quiet:
             key, cap, what = (("loud_run", cfg.run_cap, "延续/升级提醒") if kind == "conf_run"
                               else ("loud_capped", cfg.daily_cap, "信号"))
             if s["counters"].get(key, 0) >= cap:                         # 防刷屏：超过当日上限自动转静音
@@ -2983,23 +3402,66 @@ class Engine:
         if isinstance(text, HTMLText):
             item["html"] = True                                          # 重新加载状态后仍按 HTML 发送
         s["outbox"].append(item)
-        s["counters"]["silent" if silent else "pushed"] += 1
-        if kind in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid", "pre", "countdown"):
+        if not quiet:
+            s["counters"]["silent" if silent else "pushed"] += 1
+        if kind in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid", "pre", "countdown", "fliphold"):
             s["counters"]["k_" + kind] = s["counters"].get("k_" + kind, 0) + 1      # 收盘摘要里按类型统计
-        if P is not None and kind in ("conf", "single", "mega", "conf_run", "fastmove"):
+        if P is not None and kind in ("conf", "single", "mega", "conf_run", "fastmove", "fliphold"):
             try:
-                self.journal_add(now, kind, d, P, bool(silent), brief or text)
+                self.journal_add(now, kind, d, P, bool(silent), brief or text, q=quiet)
             except Exception:  # noqa: BLE001  记录失败绝不能影响推送
                 pass
 
-    def journal_add(self, now, kind, d, P, silent, text):
+    def journal_add(self, now, kind, d, P, silent, text, q: bool = False):
         """记录一条提醒（时间/类型/方向/提醒价/是否静音/摘要），跨日保留 120 天、最多 600 条；回测与收盘复盘都读它。"""
         text = strip_html(text) if isinstance(text, HTMLText) else (text or "")
         first = text.strip().splitlines()[0] if text.strip() else ""
         j = self.s.setdefault("journal", [])
-        j.append({"t": iso(now), "k": kind, "d": d, "p": round(float(P), 2), "s": bool(silent), "x": first[:80]})
+        rec = {"t": iso(now), "k": kind, "d": d, "p": round(float(P), 2), "s": bool(silent), "x": first[:80]}
+        if q:
+            rec["q"] = True                                       # 静默期内触发、当时没推送（复盘里标"🔕未推送"）
+        j.append(rec)
         cut = now - timedelta(days=120)
         self.s["journal"] = [x for x in j if (parse_iso(x.get("t")) or now) >= cut][-600:]
+
+    # ---------- 静默期缓存（第五批）----------
+    def hold_item(self, item):
+        """静默期里的提醒不发，只留一条精简记录（时间 / 类型 / 标题 / 结论行），简报里的"开盘以来发生的事"用。"""
+        s = self.s
+        txt = strip_html(item["text"]) if item.get("html") else str(item["text"])
+        lines = [x.strip() for x in txt.splitlines() if x.strip()]
+        first = re.sub(r"\s*·\s*\d{1,2}:\d{2}(:\d{2})?\s*ET.*$", "", lines[0]) if lines else ""
+        h = s.setdefault("held", [])
+        h.append({"t": item["t"], "k": item.get("kind"), "s": bool(item.get("silent")), "x": first[:90], "v": (lines[1] if len(lines) > 1 else "")[:80]})
+        del h[:-80]
+        s["counters"]["held"] = s["counters"].get("held", 0) + 1
+
+    def held_lines(self) -> list:
+        out = []
+        for h in self.s.get("held") or []:
+            t = parse_iso(h.get("t"))
+            v = h.get("v") or ""
+            out.append(f"{hm(t)} {h.get('x') or ''}" + (f"｜{v}" if v else ""))
+        return out
+
+    def held_digest_text(self, now):
+        cfg = self.cfg
+        segs = [("b", f"🔕 {cfg.symbol} 开盘以来发生的事 · {hm(now)} ET"),
+                ("t", f"{cfg.win_start}–{cfg.quiet_until} 是静默期：下面这些提醒当时触发了，但没有推送（监控和记录照常）；价格走势和现在的位置请看实时面板。")]
+        segs += [("t", ln) for ln in self.held_lines()]
+        out = render_segs(segs, html=cfg.fmt_v2)
+        return HTMLText(out) if cfg.fmt_v2 else out
+
+    def flush_orphan_held(self, now):
+        """静默期结束后 4 分钟，缓存里还有东西（简报没发出：关着 / 取数出错 / 脚本晚启动）→ 单独补发一条，不让提醒无声消失。"""
+        s, cfg = self.s, self.cfg
+        if not s.get("held") or self.quiet_now(now):
+            return
+        lim = (datetime.combine(date(2000, 1, 3), parse_hhmm(cfg.quiet_until)) + timedelta(minutes=4)).time()
+        if now.astimezone(ET).time() < lim:
+            return
+        self.queue_push(now, "held", self.held_digest_text(now), silent=False)
+        s["held"] = []
 
     def reset_day(self, today: str):
         old = self.s
@@ -3089,6 +3551,8 @@ class Engine:
                 n_hit, prev_ago = self.level_hit(now, f"Flip区{'向上' if d == 'up' else '向下'}", zone["center"])
                 extra = {"n": n_hit, "prev_ago": prev_ago, "held": int(held), "level": zone["center"]}
             self.add_event(now, "flip_cross", d, text, P, chop=chop, **extra)
+            if cfg.flip_hold:                                    # 第五批：开始计"站稳"（反向穿越确认会取代旧的计时）
+                self.s["fh"] = {"d": d, "t0": iso(now), "px0": round(P, 2), "since": iso(now), "last": iso(now), "sent": None, "chop": bool(chop)}
             if not chop:
                 self.register_break(now, d, zone["high"] if d == "up" else zone["low"], "Flip区")
 
@@ -3581,6 +4045,59 @@ class Engine:
                 run.update(last_push=iso(now), last_price=P, tier=max(run["tier"], count), pushes=run["pushes"] + 1)
             pushed.append(d)
         return pushed
+
+    # ---------- Flip 站稳提醒（第五批）----------
+    def update_flip_hold(self, now, P):
+        """Flip 区穿越确认后开始计时：价格一直在 Flip 中心线的这一侧（向上 = 不低于中心，向下 = 不高于中心）满 FLIPHOLD_MIN 分钟 → 提醒一次。
+        · 一次穿越最多提醒一次；反向穿越一经确认，旧的计时作废、按新方向重新计；
+        · 价格碰到中心线的另一侧 → 计时清零（回到这一侧后从头算）；两个周期之间断档超过 FLIPHOLD_GAP_SECONDS（默认 4 分钟；正常的换班间隙 0.5–1.5 分钟不算）也清零（数据中断 / 程序长时间没跑），不拿没看到的时段凑数；
+        · FLIPHOLD_END（默认 15:30）之后不发。
+        这是"状态持续"的提醒，不是入场信号，也不参与共振判断（不进 new_events）。"""
+        cfg, s = self.cfg, self.s
+        fh = s.get("fh")
+        if not isinstance(fh, dict) or fh.get("sent"):
+            return
+        zone = s["zone"].get("last")
+        last = parse_iso(fh.get("last"))
+        fh["last"] = iso(now)
+        if zone is None:
+            fh["since"] = None
+            return
+        if last is not None and (now - last).total_seconds() > cfg.flip_hold_gap_s:
+            fh["since"] = None
+        c = zone["center"]
+        if (P < c) if fh["d"] == "up" else (P > c):
+            fh["since"] = None
+            return
+        if fh.get("since") is None:
+            fh["since"] = iso(now)
+            return
+        held = (now - parse_iso(fh["since"])).total_seconds()
+        if held < cfg.flip_hold_min * 60 or now.astimezone(ET).time() >= parse_hhmm(cfg.flip_hold_end):
+            return
+        fh["sent"] = iso(now)
+        text = self.build_fliphold(now, P, fh, zone, held)
+        first = f"Flip{'上方' if fh['d'] == 'up' else '下方'}站稳 {held / 60:.0f}分钟（现价 {P:.2f}，Flip {c:.2f}）"
+        e = {"t": iso(now), "kind": "fliphold", "dir": fh["d"], "text": first, "px": round(P, 2)}
+        s["events"].append(e)                                   # 面板"最近信号"和收盘统计看得到；不走 add_event（不进 new_events，不触发共振判断）
+        s["day_events"].append(e)
+        self.queue_push(now, "fliphold", text, silent=not cfg.flip_hold_loud, P=P, d=fh["d"], brief=first)
+
+    def build_fliphold(self, now, P, fh, zone, held_s):
+        cfg = self.cfg
+        d, c = fh["d"], zone["center"]
+        side = "上方" if d == "up" else "下方"
+        regime = ("Flip 上方 = 正 Gamma：做市商倾向抑制波动，突破容易被拉回" if d == "up" else "Flip 下方 = 负 Gamma：做市商倾向放大波动，破位容易走成趋势")
+        t0 = parse_iso(fh["t0"])
+        mv = pct_change(P, fh["px0"]) if fh.get("px0") else 0.0
+        head = f"📍 {cfg.symbol} Flip{side}站稳 {held_s / 60:.0f}分钟 {dir_label(d)} · {hm(now)} ET" + ("" if cfg.flip_hold_loud else "（静音）")
+        verdict = (f"现价 {P:.2f}｜距 Flip {P - c:+.2f}｜自 {hm(t0)} 穿越确认 {fh['px0']:.2f}→{P:.2f}（{mv:+.2f}%）")
+        extra = [("t", f"状态持续提醒：穿越确认后价格一直在 Flip 中心线（{c:.2f}）{side}，已满 {held_s / 60:.0f} 分钟。{regime}。"
+                       + ("（这次穿越曾被标为“来回震荡”，站稳说明震荡暂时结束。）" if fh.get("chop") else "")),
+                 ("t", "不是入场信号：只说明这个位置守住了；动量 / 资金同向到位时才会另发共振提醒。")]
+        if not cfg.fmt_v2:
+            return "\n".join([head, verdict] + [x[1] for x in extra] + [self.levels_lines(P), DISCLAIMER])
+        return self.v2_build(now, P, head, verdict, d=d, extra=extra, ctx=True, ctx_d=d)
 
     # ---------- 信号失效 v2：先"转弱"（静音提示），再"失效"（响铃） ----------
     def init_run_v2(self, run, now, P, d):
@@ -4159,7 +4676,7 @@ class Engine:
         g = s.get("greek")
         if g:
             segs.append(("t", f"日度净Gamma（OI口径）：{'偏正' if g['net'] > 0 else '偏负'}（净占比 {g['ratio'] * 100:+.0f}%）"))
-        counts = [f"{KIND_NAME[k]} {c.get('k_' + k, 0)}" for k in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid", "pre", "countdown")
+        counts = [f"{KIND_NAME[k]} {c.get('k_' + k, 0)}" for k in ("conf", "conf_run", "single", "mega", "fastmove", "weak", "invalid", "pre", "countdown", "fliphold")
                   if c.get("k_" + k)]
         segs.append(("t", "今日提醒：" + ("｜".join(counts) if counts else "无") + f"（响铃 {c['pushed']} 条｜静音 {c['silent']} 条，含本条之前）"))
         segs.extend(self.pre_shadow_segs(now))
@@ -4207,8 +4724,15 @@ class Engine:
         return "\n".join(L)
 
     def build_review(self, now) -> str:
-        """收盘后另发一条静音消息："今日提醒复盘"（每条提醒按提醒价入场的现货收益）。没有提醒或出错都返回空串。"""
+        """收盘后另发一条静音消息："今日提醒复盘"（每条提醒按提醒价入场的现货收益）。没有提醒或出错都返回空串。
+        第五批（REVIEW3）：改成"09:55 建议 vs 实际" + 每条提醒一行（有利 / 持平 / 不利），见 build_review3。"""
         s = self.s
+        if self.cfg.review3:
+            try:
+                return self.build_review3(now)
+            except Exception as e:  # noqa: BLE001
+                log(f"复盘生成异常：{type(e).__name__}: {safe(e)}")
+                return ""
         try:
             todays = [x for x in (s.get("journal") or []) if x.get("k") in ("conf", "single", "mega")
                       and (parse_iso(x.get("t")) or now).astimezone(ET).strftime("%Y-%m-%d") == s["date"]]
@@ -4217,6 +4741,73 @@ class Engine:
             return "\n".join(lines + [DISCLAIMER]) if lines else ""
         except Exception:  # noqa: BLE001
             return ""
+
+    # ---------- 收盘复盘（第五批·精简版）----------
+    REVIEW_KINDS = ("conf", "single", "mega", "fastmove", "fliphold")
+
+    def advice_review_line(self, now) -> str:
+        """"09:55 建议 → 实际 → 评价"一行。观望 / 等条件：之后价格没走出 ±ADVICE_BAND% 的方向 = 合理，走出了 = 错过▲ / ▼；可考虑：顺建议方向 ≥ +带宽 = 有利，≤ −带宽 = 不利，其间持平。"""
+        cfg, s = self.cfg, self.s
+        b2 = s.get("b2") if isinstance(s.get("b2"), dict) else {}
+        adv = b2.get("advice")
+        day_px = s.get("day_px") or []
+        if not isinstance(adv, dict) or not adv.get("px") or not day_px:
+            return ""
+        px, (last_t, last) = float(adv["px"]), day_px[-1]
+        mv = (last - px) / px * 100.0
+        band = cfg.advice_band
+        dname = {"up": "偏多", "down": "偏空"}.get(adv.get("d"), "")
+        label = f"{adv.get('label', '')}" + (f"·{dname}" if dname else "")
+        t0 = datetime.combine(date.fromisoformat(s["date"]), parse_hhmm(adv.get("at") or "09:55"), tzinfo=ET).timestamp()
+        after = [p for (t_, p) in day_px if t_ >= t0] or [px]
+        if adv.get("k") == "consider" and adv.get("d") in ("up", "down"):
+            sg = 1 if adv["d"] == "up" else -1
+            dm = sg * mv
+            verdict = "有利" if dm >= band else ("不利" if dm <= -band else "持平")
+            fav = [sg * (p - px) / px * 100.0 for p in after]
+            tail = f"（顺建议方向 {dm:+.2f}%｜期间最好 {max(max(fav), 0.0):+.2f}% 最差 {min(min(fav), 0.0):+.2f}%）"
+        else:
+            if abs(mv) < band:
+                verdict, tail = "合理", f"（之后没走出 ±{band:g}% 的方向）"
+            elif mv > 0:
+                verdict, tail = "错过▲上行", f"（价格走出了 +{band:g}% 以上的上行；这是价格结果，不等于当时条件已经满足）"
+            else:
+                verdict, tail = "错过▼下行", f"（价格走出了 −{band:g}% 以上的下行；这是价格结果，不等于当时条件已经满足）"
+        return (f"{adv.get('at') or '09:55'} 建议「{label}」@{px:.2f} → {hm(datetime.fromtimestamp(last_t, ET))} {last:.2f}（{mv:+.2f}%）→ {verdict}{tail}")
+
+    def build_review3(self, now) -> str:
+        cfg, s = self.cfg, self.s
+        band = cfg.review_band
+        todays = [x for x in (s.get("journal") or []) if x.get("k") in self.REVIEW_KINDS
+                  and (parse_iso(x.get("t")) or now).astimezone(ET).strftime("%Y-%m-%d") == s["date"]]
+        rows, skipped = alert_scorecard(todays, s.get("day_px") or [], horizons=(30,))
+        adv_line = self.advice_review_line(now)
+        if not rows and not adv_line:
+            return ""
+        L = [f"📋 {cfg.symbol} 收盘复盘 · {s['date']}（静音）"]
+        if adv_line:
+            L.append(adv_line)
+        if not rows:
+            L.append("今天没有提醒触发。")
+            return "\n".join(L + [DISCLAIMER])
+        marks = []
+        for r in rows:
+            v, basis = r["ret"].get(30), "+30m"
+            if v is None:
+                v, basis = r["last"], "到摘要"
+            tag = None if v is None else ("有利" if v > band else ("不利" if v < -band else "持平"))
+            marks.append((r, tag, basis, v))
+        c = {k: sum(1 for m in marks if m[1] == k) for k in ("有利", "持平", "不利")}
+        L.append(f"提醒 {len(rows)} 条（每条都当作入场｜现货口径、不含期权杠杆和点差）：有利 {c['有利']}｜持平 {c['持平']}｜不利 {c['不利']}"
+                 + (f"｜另 {skipped} 条方向不明未计" if skipped else ""))
+        for r, tag, basis, v in marks[-12:]:
+            L.append(f"{hm(parse_iso(r['t']))} {'▲' if r['d'] == 'up' else '▼'}{KIND_ICON.get(r['k'], '')} {r['p']:.2f} → "
+                     f"{tag or '—'}｜{basis} {_pc(v)}｜最好 {_pc(r['mfe'])} 最差 {_pc(r['mae'])}"
+                     + ("｜🔕静默期·当时没推送" if r.get("q") else ("｜🔕静音" if r.get("silent") else "")))
+        if len(marks) > 12:
+            L.append(f"（只列最后 12 条，共 {len(marks)} 条）")
+        L.append(f"有利 = 提醒后 30 分钟方向收益 > +{band:g}%；不利 < −{band:g}%；其间持平（离收盘不足 30 分钟的按到摘要时算）。样本很少，仅供参考。")
+        return "\n".join(L + [DISCLAIMER])
 
     # ================= 第三批：预警层（盘前简报 / 定时倒计时 / 预备 / 影子记录）=================
     # 原则：只用本周期已经取到的数据（日历和前几日振幅每天各取一次，在盘前或开盘第一个周期），盘中不增加任何接口调用；每一层都有独立开关。
@@ -4236,12 +4827,13 @@ class Engine:
         return out
 
     def r30_range(self, now):
-        """开盘后 30 分钟的价格振幅：(振幅美元, 开盘读数, 分钟数)；这段时间里的分钟样本不足 15 个返回 None。
+        """开盘后 30 分钟（第五批起默认 25 分钟，OPEN25）的价格振幅：(振幅美元, 开盘读数, 分钟数)；这段时间里的分钟样本不足一半（15 / 12 个）返回 None。
         用的是 day_px（每分钟最后一个价格，实盘里本来就在记），不增加接口调用。"""
         d = now.astimezone(ET).date()
+        om = self.cfg.open_min
         t0 = datetime.combine(d, parse_hhmm(self.cfg.win_start), tzinfo=ET).timestamp()
-        pts = [p for (t, p) in (self.s.get("day_px") or []) if t0 <= t < t0 + 1800]
-        if len(pts) < 15:
+        pts = [p for (t, p) in (self.s.get("day_px") or []) if t0 <= t < t0 + om * 60]
+        if len(pts) < om // 2:
             return None
         return max(pts) - min(pts), pts[0], len(pts)
 
@@ -4249,6 +4841,7 @@ class Engine:
         """今天的活跃度，只分"高 / 平常"两档，数据不足时不判断（回放里中间档的日子没有区分度，所以不设）：
         ① 盘前：前 5 个交易日的平均振幅 ≥ 前一日收盘价的 ACT_HIGH_PCT%（默认 1.1%）→ 高；至少要有 3 个交易日的数据；
         ② 开盘 30 分钟后（10:00）复核一次：这 30 分钟的价格振幅 ≥ 开盘读数的 ACT_R30_PCT%（默认 0.41%，约 $3）→ 判为高（只升不降）。
+        第五批起默认改成开盘 25 分钟后（09:55）复核、线 ACT_R25_PCT（0.34%）；OPEN25=0 回到 30 分钟 / 0.41%。
         每个周期都可以调用（便宜）；复核只做一次。"""
         cfg, s = self.cfg, self.s
         act = s.get("act")
@@ -4271,19 +4864,28 @@ class Engine:
             act["a5"] = act["a5p"] = None
         d = now.astimezone(ET).date()
         t_open = datetime.combine(d, parse_hhmm(cfg.win_start), tzinfo=ET).timestamp()
-        if not act["r30_done"] and d.isoformat() == s["date"] and now.timestamp() >= t_open + 1800:
+        if not act["r30_done"] and d.isoformat() == s["date"] and now.timestamp() >= t_open + cfg.open_min * 60:
             r = self.r30_range(now)
             act["r30_done"] = True                                       # 10:00 之后这段数据不会再增加：只复核一次（数据不够就放弃）
             if r is not None and r[1]:
                 act["r30"], act["r30p"] = round(r[0], 2), round(r[0] / r[1] * 100.0, 2)
         lvl = base
         if act.get("r30p") is not None:
-            if act["r30p"] >= cfg.act_r30_pct:
+            if act["r30p"] >= self.act_r_line():
                 act["up"] = base != "high"
                 lvl = "high"
             elif lvl is None:
                 lvl = "normal"                                           # 没有历史数据时只能凭开盘 30 分钟：不够高就记"平常"
         act["lvl"] = lvl
+
+    def act_r_line(self) -> float:
+        """开盘区间振幅的"高"线（占开盘价 %）：25 分钟口径 ACT_R25_PCT，30 分钟口径 ACT_R30_PCT。"""
+        return self.cfg.act_r25_pct if self.cfg.open25 else self.cfg.act_r30_pct
+
+    def open_end_hm(self) -> str:
+        """开盘区间结束 / 复核的钟点："09:55"（25 分钟）或 "10:00"（30 分钟）。"""
+        d = datetime.combine(date(2000, 1, 3), parse_hhmm(self.cfg.win_start)) + timedelta(minutes=self.cfg.open_min)
+        return d.strftime("%H:%M")
 
     def act_text(self) -> str:
         """一句话活跃度（简报 / 面板用）。"""
@@ -4295,7 +4897,7 @@ class Engine:
         if a.get("a5p") is not None:
             parts.append(f"前{a.get('n')}日平均振幅 ${a['a5']:.1f}（{a['a5p']:.2f}%｜线 {cfg.act_high_pct:g}%）")
         if a.get("r30p") is not None:
-            parts.append(f"开盘30分钟振幅 ${a['r30']:.2f}（{a['r30p']:.2f}%｜线 {cfg.act_r30_pct:g}%）" + ("→复核判为高" if a.get("up") else ""))
+            parts.append(f"开盘{cfg.open_min}分钟振幅 ${a['r30']:.2f}（{a['r30p']:.2f}%｜线 {self.act_r_line():g}%）" + ("→复核判为高" if a.get("up") else ""))
         return {"high": "高", "normal": "平常"}.get(lvl, "?") + ("｜" + "｜".join(parts) if parts else "")
 
     def fm_today(self) -> int:
@@ -4311,7 +4913,7 @@ class Engine:
         parts = ["活跃度：" + self.act_text()]
         a = s.get("act") or {}
         if cfg.brief and not a.get("r30_done") and a.get("lvl") is not None:
-            parts.append("10:00 用开盘30分钟复核（只升不降）")
+            parts.append(f"{self.open_end_hm()} 用开盘{cfg.open_min}分钟复核（只升不降）")
         if cfg.precursor and cfg.fastmove:
             pres = s.get("pre") or []
             gate = a.get("lvl") == "high" or self.fm_today() > 0
@@ -4382,7 +4984,7 @@ class Engine:
         if a.get("lvl") == "high":
             return f"今天活跃度为高 → {cfg.pre_start} 起开启（每天最多 {cfg.pre_cap} 次，间隔 ≥{cfg.pre_cooldown_min:.0f} 分钟）。"
         return (f"只在『活跃度高』的日子、或当天已出现过快速异动之后才开启（每天最多 {cfg.pre_cap} 次）；"
-                f"今天{'活跃度平常' if a.get('lvl') == 'normal' else '活跃度暂时未知'} → 先不开，一旦出现快速异动、或 10:00 复核升为高就会开启。")
+                f"今天{'活跃度平常' if a.get('lvl') == 'normal' else '活跃度暂时未知'} → 先不开，一旦出现快速异动、或 {self.open_end_hm()} 复核升为高就会开启。")
 
     def build_brief(self, now, P, late: bool = False):
         cfg, v = self.cfg, self.view
@@ -4411,7 +5013,7 @@ class Engine:
                                   f"不是入场信号（回放里领先时间的中位数只有约 1 分钟）。" + self.pre_gate_text()))
         if cfg.countdown:
             segs.append(("t", f"⏰ 倒计时（响铃）：议息 / 美联储主席讲话等高影响事件前 {cfg.cd_lead_min:.0f} 分钟提醒一次。"))
-        segs.append(("t", "🔁 10:00 用开盘 30 分钟的波动复核活跃度（只升不降），结果显示在实时面板里，不另发消息。"))
+        segs.append(("t", f"🔁 {self.open_end_hm()} 用开盘 {cfg.open_min} 分钟的波动复核活跃度（只升不降），结果显示在实时面板里，不另发消息。"))
         segs.append(("t", HIST_NOTE))
         segs.append(("t", DISCLAIMER))
         html = cfg.fmt_v2
@@ -4421,15 +5023,15 @@ class Engine:
     def brief_due(self, now) -> bool:
         """盘前时段里，简报是不是该发了（到 BRIEF_AT 且今天还没发过）。"""
         cfg, s = self.cfg, self.s
-        if not cfg.brief or s["notified"].get("brief") == s["date"]:
+        if not cfg.brief or not cfg.pre_brief or s["notified"].get("brief") == s["date"]:
             return False
         return parse_hhmm(cfg.brief_at) <= now.astimezone(ET).time() < parse_hhmm(cfg.win_start)
 
     def maybe_brief(self, now, P, late: bool = False):
         """每天最多一条（静音）。late=False：盘前（BRIEF_AT～开盘）；late=True：开盘后脚本才第一次运行，到 BRIEF_UNTIL 之前补发，之后不补。"""
         cfg, s = self.cfg, self.s
-        if not cfg.brief or s["notified"].get("brief") == s["date"]:
-            return
+        if not cfg.brief or not cfg.pre_brief or s["notified"].get("brief") == s["date"]:
+            return                                     # 第五批起 09:20 盘前简报默认关（PRE_BRIEF=0）：内容并进 09:55 简报
         t = now.astimezone(ET).time()
         if late:
             if not (parse_hhmm(cfg.win_start) <= t < parse_hhmm(cfg.brief_until)):
@@ -4481,8 +5083,15 @@ class Engine:
                 P, p_ts, p_src = sm["last"], sm.get("last_t"), "5分钟线收盘价，不是实时报价"
         zone = s["zone"].get("last")
         x0 = self.x0_view(now)
+        x0_age = None
+        if x0 is None and cfg.brief3:                    # 第五批：这一刻读不到 0–1 日汇总时，沿用本周期之前最近一次读到的（30 分钟内），并在简报里标明是几分钟前的
+            xl = s.get("x0_last")
+            xt = parse_iso(xl.get("fetched")) if isinstance(xl, dict) else None
+            if xt is not None and xl.get("ok") and 0 <= (now - xt).total_seconds() <= 1800:
+                x0, x0_age = xl, int((now - xt).total_seconds() // 60)
         exps = [f"{x[5:7]}/{x[8:10]}" for x in ((x0 or {}).get("expiries") or []) if isinstance(x, str) and len(x) >= 10]
-        return {"cfg": cfg, "now": now, "day": d_et.isoformat(), "early": bool(cfg.cal_guard and d_et in NYSE_EARLY_CLOSE), "P": P,
+        ft = parse_iso((s.get("session") or {}).get("first_t"))
+        return {"cfg": cfg, "now": now, "x0_age": x0_age, "held": self.held_lines(), "quiet": bool(cfg.quiet), "first_t": ft, "day": d_et.isoformat(), "early": bool(cfg.cal_guard and d_et in NYSE_EARLY_CLOSE), "P": P,
                 "P_ts": p_ts, "P_src": p_src, "data": data, "prev": prev, "prev_d": prev_d, "prev_src": prev_src,
                 "prim": v.get("prim") or {}, "flip": zone["center"] if zone else None, "flip_side": s["zone"].get("side"), "greek": s.get("greek"),
                 "x0": x0, "scope": self.flow_scope(), "x0_exps": exps, "act": s.get("act"), "cal": s.get("cal")}
@@ -4491,6 +5100,14 @@ class Engine:
         """→ (响铃摘要文本, [详细消息文本…], lean)。详细消息按固定顺序：数据表 / 三剑客 / 日历 / 财报新闻 / 期权结构 / 概率 / 点评 / 纪律与规律。"""
         cfg = self.cfg
         res = b2_sections(self.b2_ctx(now, P))
+        if cfg.brief3:                                   # 第五批：新版面（响铃卡片 = 三选一建议；静音详情 = 精简各节 + 开盘以来发生的事）
+            adv = b3_advice(res["ctx"], res)
+            msgs = b2_pack(cfg, res["ctx"], {"sections": b3_sections(res["ctx"], res)})
+            summ = render_segs(b3_summary_segs(res["ctx"], res, adv, len(msgs)), html=cfg.fmt_v2)
+            lean = {"d": res["lean"], "p": list(res["prob"]["final"]), "at": hm(now),
+                    "adv": {"k": adv["k"], "d": adv["d"], "px": adv["px"], "at": hm(now), "label": adv["label"],
+                            "ok": adv["ok"], "miss": [m[0] for m in adv["miss"]], "n": list(adv["n"])}}
+            return (HTMLText(summ) if cfg.fmt_v2 else summ), msgs, lean
         msgs = b2_pack(cfg, res["ctx"], res)
         summ = render_segs(b2_summary_segs(res["ctx"], res, len(msgs)), html=cfg.fmt_v2)
         return (HTMLText(summ) if cfg.fmt_v2 else summ), msgs, {"d": res["lean"], "p": list(res["prob"]["final"]), "at": hm(now)}
@@ -4510,10 +5127,14 @@ class Engine:
         try:
             summ, msgs, lean = self.build_brief2(now, P)
         except Exception as e:  # noqa: BLE001
-            log(f"10:00 简报生成出错：{type(e).__name__}: {safe(e)}")
-            self.queue_push(now, "notice", f"⚠ {cfg.symbol} 10:00 简报生成出错（{type(e).__name__}），今天跳过；其它功能不受影响。请把 Actions 日志发给我排查。", silent=True)
+            log(f"{cfg.brief2_at} 简报生成出错：{type(e).__name__}: {safe(e)}")
+            self.queue_push(now, "notice", f"⚠ {cfg.symbol} {cfg.brief2_at} 简报生成出错（{type(e).__name__}），今天跳过；其它功能不受影响。请把 Actions 日志发给我排查。", silent=True)
             return
+        adv = lean.pop("adv", None)
         b2["lean"] = lean
+        if adv:
+            b2["advice"] = adv                            # 收盘复盘用："09:55 建议 vs 实际结果"
+            s["held"] = []                                # 缓存的提醒已经列进简报的"开盘以来发生的事"
         self.queue_push(now, "brief2s", summ, silent=not cfg.brief2_loud)
         for m in msgs:
             self.queue_push(now, "brief2", m, silent=True)
@@ -4848,6 +5469,9 @@ class Engine:
         if tk:                                                                      # 全到期全天净权利金（收盘摘要用）
             self.view["tide_day"] = {"ncp": sum(t["ncp"] for t in tk), "npp": sum(t["npp"] for t in tk)}
         expect_live = in_window(now, cfg) and not force
+        x0s = snap.get("x0")
+        if x0s and x0s.get("ok") and x0s.get("fetched"):      # 第五批：记下最近一次读到的 0–1 日汇总（简报这一刻读不到时沿用）
+            s["x0_last"] = dict(x0s)
 
         # --- 数据中断检测 ---
         if expect_live and not closed and stale and "daily_limit" not in (snap.get("notices") or {}):
@@ -4919,6 +5543,8 @@ class Engine:
                 self.update_precursor(now, P)
         self.update_momentum(now, P)
         self.update_structure_edges(now, P)
+        if cfg.flip_hold:
+            self.update_flip_hold(now, P)
         self.update_flow(now, P, snap)
         self.check_run(now, P)          # 先结算旧信号（失效/回撤），再判断是否有新的共振
         conf_dirs = self.eval_confluence(now, P)
@@ -5482,9 +6108,18 @@ def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False, 
     """先发 outbox 里的提醒，再刷新实时面板。panel=False（盘前简报那一轮）：只发提醒，不创建 / 刷新面板。"""
     s = eng.s
     remaining, blocked = [], False
+    quiet = eng.quiet_now(now)
+    if not quiet:
+        try:
+            eng.flush_orphan_held(now)       # 静默期早已结束、简报却没把缓存带走：单独补发
+        except Exception as e:  # noqa: BLE001
+            log(f"静默期缓存补发异常：{type(e).__name__}: {safe(e)}")
     for item in s["outbox"]:
         age_m = eng.age_min(item["t"], now)
         if age_m > 20:                       # 太旧的提醒不再补发（过时信息比没有更糟）
+            continue
+        if quiet and item.get("kind") not in QUIET_PASS_KINDS:
+            eng.hold_item(item)              # 静默期：不发，缓存起来，简报里列出
             continue
         if blocked:                          # 本周期 Telegram 已出现临时故障：其余留到下个周期
             remaining.append(item)
@@ -5506,7 +6141,7 @@ def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False, 
         blocked = True                       # 网络/限流/5xx：保留重试
         remaining.append(item)
     s["outbox"] = remaining
-    if blocked or not panel:
+    if blocked or not panel or quiet:        # 静默期里面板也不创建 / 不刷新（09:55 起第一次发）
         return
 
     p = s["panel"]
@@ -5515,7 +6150,7 @@ def deliver(cfg: Cfg, tg: Telegram, eng: Engine, now, snap_force: bool = False, 
         return
     text = render_panel(eng, now)
     if p["message_id"] is None:
-        mid = tg.send(text, silent=False)
+        mid = tg.send(text, silent=bool(cfg.quiet))     # 静默期功能开着时，面板第一次发出是在简报之后：静音（简报那条已经响过了）
         if mid is not None:
             p["message_id"], p["last_edit"] = mid, iso(now)
         else:
@@ -6461,13 +7096,13 @@ def run_probe_brief2(cfg: Cfg, uw, pub, now, sleep=time.sleep) -> list:
     live_day = d == t_et.date()
     ref = now if live_day else datetime.combine(d, dtime(16, 0), tzinfo=ET)
     day_s, sym = d.isoformat(), cfg.symbol
-    L = [f"📋 10:00 简报取数检查（第四批·阶段 2）｜取 {day_s} 的数据{'（今天）' if live_day else '（最近交易日；现在不是盘中）'}"]
+    L = [f"📋 {cfg.brief2_at} 简报取数检查（第四批·阶段 2）｜取 {day_s} 的数据{'（今天）' if live_day else '（最近交易日；现在不是盘中）'}"]
     prefer, spot, n_ok, n_all = None, None, 0, 0
     for s_ in B2_BAR_SYMS + tuple(B2_PROXY.values()):
         n_all += 1
         bars, variant, dl = fetch_bars_5m(uw, s_, d, prefer)
         sleep(0.3)
-        sm = b2_bar_summary(bars, d, ref.timestamp()) if bars else None
+        sm = b2_bar_summary(bars, d, ref.timestamp(), b2_open_min(cfg)) if bars else None
         if variant and prefer is None:
             prefer = variant
         if sm:
@@ -6679,7 +7314,7 @@ def run_probe(cfg: Cfg, uw: UW, tg: Telegram, now_fn=now_et, sleep=time.sleep, p
     try:
         lines_ok.extend(run_probe_brief2(cfg, uw, pub, now, sleep=sleep))
     except Exception as e:  # noqa: BLE001
-        lines_ok.append(f"⚠ 10:00 简报取数检查异常 {type(e).__name__}")
+        lines_ok.append(f"⚠ {cfg.brief2_at} 简报取数检查异常 {type(e).__name__}")
     if cfg.range_official:
         try:
             lines_ok.extend(run_probe_ranges(cfg, uw, now, sleep=sleep))
@@ -6790,7 +7425,7 @@ def sample_messages(cfg: Cfg, now) -> list:
     base = engine(P, events=(flip_ev, wall_ev, fm_ev, whale_ev))
     base.s["broken"]["put"] = {"level": 720.0, "t": iso(t_ago(9)), "chop": False, "n": 1}
     if cfg.brief2:                                          # 简报关着时真实提醒里没有"简报倾向"，样张也不写；倾向数字和下面的 10:00 简报样张一致（震荡最高）
-        base.s["b2"] = {"day": today, "tried": iso(now), "sent": True, "data": None, "lean": {"d": "range", "p": [29, 29, 42], "at": "10:00"}}
+        base.s["b2"] = {"day": today, "tried": iso(now), "sent": True, "data": None, "lean": {"d": "range", "p": [29, 29, 42], "at": cfg.brief2_at}}
     base.s["fm"] = {"dir": "down", "n": 2, "first_t": iso(t_ago(8)), "first_px": 720.4, "last_px": 717.4, "last_t": iso(t_ago(3)), "thr": 2.0}
     base.s["run"] = {"dir": "down", "start": iso(t_ago(9)), "start_price": 719.5, "last_push": iso(t_ago(9)), "last_price": 719.5, "tier": 2,
                      "pushes": 1, "extreme": 716.7, "anchored": True, "level": 718.2, "lvl_name": "Flip区", "origin": 721.2, "swing": 719.6,
@@ -6834,7 +7469,8 @@ def sample_messages(cfg: Cfg, now) -> list:
 
     if cfg.brief2:                                          # 第四批·阶段 2：10:00 简报（摘要响铃 + 详情静音）；样张里一律静音发送
         def b2_samples():
-            now_b = datetime.combine(day_d, dtime(10, 0, 20), tzinfo=ET)            # 样张固定按"今天 10:00:20"排：不管你几点点 telegram-test，看到的都是 10:00 的样子
+            bt = parse_hhmm(cfg.brief2_at)
+            now_b = datetime.combine(day_d, dtime(bt.hour, bt.minute, 20), tzinfo=ET)            # 样张固定按"今天简报时间 + 20 秒"排（阶段 3 起 09:55:20，STAGE3=0 时 10:00:20）：不管你几点点 telegram-test，看到的都是简报那一刻的样子
             P2 = 719.35
             e = engine(P2, side="above", events=(), flat_min=20.0, start_px=720.4)
             e.view["x0"] = dict(e.view["x0"], fetched=iso(now_b - timedelta(seconds=25)))
@@ -6850,15 +7486,18 @@ def sample_messages(cfg: Cfg, now) -> list:
                 rel(-6, "ISM Manufacturing PMI", fc="49.5", prev="48.7"), rel(-6, "JOLTS Job Openings", fc="7500000", prev="7670000"),
                 rel(29, "Fed Vice Chair Williams Speaks"), rel(180, "10-Year Note Auction", prev="4.05%"), rel(240, "FOMC Meeting Minutes", type="fomc")]}
             e.s["b2"] = {"day": today, "tried": iso(now_b), "data": b2_sample_data(now_b, today), "sent": False}
+            if cfg.quiet:                                   # 阶段 3：样张里带一小段"开盘以来发生的事"（示意）
+                e.s["held"] = [{"t": iso(now_b - timedelta(minutes=17)), "k": "fastmove", "s": False, "x": "💨 SPY 快速下杀 ▼偏空", "v": "（样张示意）10分钟内 721.10→718.60"},
+                               {"t": iso(now_b - timedelta(minutes=9)), "k": "fliphold", "s": False, "x": "📍 SPY Flip下方站稳 15分钟 ▼偏空", "v": "（样张示意）距 Flip -0.85"}]
             return e.build_brief2(now_b, P2)
         try:
             b2_sum, b2_msgs, _lean = b2_samples()
         except Exception as ex:  # noqa: BLE001
-            out.append(("10:00 简报", f"⚠ 样张「10:00 简报」生成失败：{type(ex).__name__}: {safe(str(ex))[:160]}"))
+            out.append((f"{cfg.brief2_at} 简报", f"⚠ 样张「{cfg.brief2_at} 简报」生成失败：{type(ex).__name__}: {safe(str(ex))[:160]}"))
         else:
-            add("10:00 简报·摘要（响铃；样张里静音）", lambda: b2_sum)
+            add(f"{cfg.brief2_at} 简报·摘要（响铃；样张里静音）", lambda: b2_sum)
             for i_, m_ in enumerate(b2_msgs, 1):
-                add(f"10:00 简报·详情 {i_}/{len(b2_msgs)}（静音）", lambda m_=m_: m_)
+                add(f"{cfg.brief2_at} 简报·详情 {i_}/{len(b2_msgs)}（静音）", lambda m_=m_: m_)
 
     def countdown_sample():
         e = engine(P, events=())
