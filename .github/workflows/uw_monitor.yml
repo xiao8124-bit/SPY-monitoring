@@ -7,7 +7,7 @@ name: UW SPY Monitor
 #   1) cron-job.org 每 15 分钟 POST 一次 workflow_dispatch（主触发，准点）
 #      网址：https://api.github.com/repos/<你的用户名>/<仓库名>/actions/workflows/uw_monitor.yml/dispatches
 #   2) 下面的 schedule 是 GitHub 自带定时器，只作“万一 cron-job.org 失效”的兜底（可能延迟几分钟）
-#      （盘前简报：工作日 09:15 ET 之后的触发会先发一条静音的盘前简报，然后一直等到开盘接着监控；09:15 之前的触发照旧直接结束）
+#      （工作日 09:15 ET 之后的触发会一直等到开盘接着监控；09:15 之前的触发照旧直接结束。阶段 3 起不再发 09:20 盘前简报——并入 09:55 简报；开盘 09:30–09:55 监控照常但不发消息）
 #   3) 在 Actions 页面手动 Run workflow，可选 mode：monitor / probe / telegram-test / backtest
 #      telegram-test = 测试 Telegram 推送，并把“新版面样张”（示意数据，每条都带样张标注）发到你的 Telegram，用来检查手机上的排版
 #      probe = 探测 UW 接口；新增“第二批功能准备检查”（0DTE 买卖汇总 / 股票成交买卖方向 / 备用合约汇总），盘中跑一次最有用，约需 2～3 分钟
@@ -151,7 +151,7 @@ jobs:
           # 2026-11-30 第四批·阶段 2，默认全部开启；出问题在 Variables 里新建同名变量设为 0 就回到阶段 1 的行为（不用改代码）：
           #   BRIEF2=每个交易日 10:00 ET 的简报（先 1 条响铃的 3 行摘要，再 2–3 条静音的详细消息：数据时间戳表 / 前瞻三剑客 / 经济日历 / 财报与新闻 / 期权结构 / 量化概率 / 白话点评；
           #           简报取数一天只一次，通常 12 次 UW 调用（范围 11–15：公开源读不到时多 3 次 ETF 代理）；盘中轮询的调用次数不变；休市日只发"今日美股休市，无简报"）
-          #   BRIEF2_AT / BRIEF2_UNTIL=简报时间（默认 10:00）/ 最晚补发时间（默认 10:30；脚本这之后才启动就不补发）
+          #   BRIEF2_AT / BRIEF2_UNTIL=简报时间（阶段 2 默认 10:00；阶段 3 起默认 09:55）/ 最晚补发时间（默认 10:30；脚本这之后才启动就不补发）
           #   BRIEF2_LOUD=3 行摘要是否带提示音（0=也静音）
           #   CTX_TAGS=共振 / 巨额单 / 快速异动 / 结构事件 提醒里多一行"🧭 情境"（时段 / Flip 上下 / 临近数据公布 / 10:00 简报倾向；不增加接口调用）
           #   PUBLIC_QUOTES=简报用公开行情源（Yahoo / CNBC）补 VIX / 美债 / 美元 / 原油 / ES / 亚欧指数；0=只用 UW，读不到的写"数据不可用"或 ETF 代理
@@ -164,6 +164,31 @@ jobs:
           # 2026-11-30 晚 第四批·阶段 2b，默认开启；出问题在 Variables 里新建同名变量设为 0 就回到阶段 2 的算法（不用改代码）：
           #   RANGE_OFFICIAL=前收 / 前几日振幅改用 UW 日线（官方收盘价；半日市也对；盘前一次调用取约一个月，读不到就退回 1 分钟线，且只算 UW 标成常规时段的分钟）；0=旧算法
           RANGE_OFFICIAL: ${{ vars.RANGE_OFFICIAL }}
+          # 2026-12-03 第五批·阶段 3，默认全部开启；总开关 STAGE3=0 一步回到阶段 2b 的全部行为（不用改代码）；也可以只关其中某一项（在 Variables 里新建同名变量设为 0）：
+          #   STAGE3=总开关（0=下面所有新功能的默认值都变回阶段 2b：简报 10:00、09:20 盘前简报、开盘 30 分钟口径、没有静默期、没有站稳提醒、旧版面、旧复盘；单项变量写了就以单项为准）
+          #   FLIPHOLD=Flip 站稳提醒（确认穿越 Flip 区后，价格在同一侧连续站满 FLIPHOLD_MIN 分钟，发一条状态提醒，不是入场信号）｜FLIPHOLD_MIN=站稳分钟数（默认 15）
+          #   FLIPHOLD_LOUD=站稳提醒是否响铃（默认 1；0=静音）｜FLIPHOLD_END=这个时刻之后不再发站稳提醒（默认 15:30）｜FLIPHOLD_GAP_SECONDS=两个周期之间断档超过这么多秒就把站稳计时清零（默认 240）
+          #   QUIET=开盘静默期：监控照常，但 QUIET_UNTIL（默认 09:55）之前不发任何消息，缓存下来在简报里列成"开盘以来发生的事"（0=不静默）
+          #   PRE_BRIEF=09:20 的盘前简报（阶段 3 默认关，已并入 09:55 简报；1=打开）｜BRIEF2_AT 阶段 3 默认 09:55（上面那一项，可改回 10:00）
+          #   OPEN25=开盘 25 分钟口径（活跃度复核、开盘区间、概率底数都按 09:30–09:55；0=旧的 30 分钟口径）｜ACT_R25_PCT=25 分钟口径的"高活跃"线（默认 0.34，对应旧的 30 分钟 0.41）
+          #   BRIEF3=简报新版面（三选一建议 + 响铃摘要卡约 10 行 + 静音详情；0=阶段 2 的 3 行摘要 + 详情）
+          #   REVIEW3=收盘复盘精简版（当天建议 vs 实际结果 + 每条提醒当作入场判有利/持平/不利；0=旧复盘）
+          #   REVIEW_BAND_PCT=有利/不利的判定带（默认 0.03，单位 %，提醒后 30 分钟的方向收益）｜ADVICE_BAND_PCT=观望/等条件"合理 or 错过"的判定带（默认 0.15，单位 %）
+          STAGE3: ${{ vars.STAGE3 }}
+          FLIPHOLD: ${{ vars.FLIPHOLD }}
+          FLIPHOLD_MIN: ${{ vars.FLIPHOLD_MIN }}
+          FLIPHOLD_LOUD: ${{ vars.FLIPHOLD_LOUD }}
+          FLIPHOLD_END: ${{ vars.FLIPHOLD_END }}
+          FLIPHOLD_GAP_SECONDS: ${{ vars.FLIPHOLD_GAP_SECONDS }}
+          QUIET: ${{ vars.QUIET }}
+          QUIET_UNTIL: ${{ vars.QUIET_UNTIL }}
+          PRE_BRIEF: ${{ vars.PRE_BRIEF }}
+          OPEN25: ${{ vars.OPEN25 }}
+          ACT_R25_PCT: ${{ vars.ACT_R25_PCT }}
+          BRIEF3: ${{ vars.BRIEF3 }}
+          REVIEW3: ${{ vars.REVIEW3 }}
+          REVIEW_BAND_PCT: ${{ vars.REVIEW_BAND_PCT }}
+          ADVICE_BAND_PCT: ${{ vars.ADVICE_BAND_PCT }}
           # 回测专用（只在 mode=backtest 时用到）：滑点（美元/张，默认 0.03）、入场延迟（分钟，默认 0）、大单分类回测天数（默认 5，0=不做）
           BT_SLIPPAGE: ${{ vars.BT_SLIPPAGE }}
           BT_DELAY_MIN: ${{ vars.BT_DELAY_MIN }}
