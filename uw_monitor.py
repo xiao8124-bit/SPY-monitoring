@@ -86,6 +86,8 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
                            ⏸ 观望（写理由）；5 项 = 走出开盘区间 / VWAP 同侧 / Flip 同侧 / 订单流同向 / 跨资产同向。条件和阈值是经验取值、未校准。
                            第 2–3 条静音详情：开盘以来发生的事 / 数据表（亚欧指数合并一行）/ 经济日历（星级说明 + 每条数据的"高于预期=利多"读法，是经验规则）/ 前瞻三剑客（$TICK 写"无数据源"）/ 期权结构表 / 财报新闻 / 概率 / 三条规律（一行）。
                            取消静态的"出手纪律"。简报这一刻 0–1 日汇总读不到时，沿用 30 分钟内的最近一次（标明几分钟前）。
+  简报显示层 BRIEF_V2        第六批（2026-12-11，只改版面、不改判断；BRIEF_V2=0 = 第五批版面）：每项 🟢偏多 / 🔴偏空 / ⚪中性；隔夜外盘 / 宏观 / 同类强弱逐行、标明和 SPY 同向还是反向；"站上 X 偏多｜跌破 Y 偏空"加粗放进引用框；
+                           读不到的数据只写"不可用"（Tick 永远是最后一项：Tick（无数据源））；删星级说明 / 各种概念说明 / 底数与三条规律的推导；资金只看 SPY（0–1 日买方权利金 + 近 10 分钟净倾向）；金额一律用 M；免责声明只在最后放一次；新版出错自动退回第五批版面。
   收盘复盘 REVIEW3           精简：当天建议 vs 实际结果（观望 / 等条件：之后没走出 ±ADVICE_BAND_PCT% = 合理；可考虑：顺方向 ±REVIEW_BAND_PCT%）+ 每条提醒按"入场"判 有利 / 持平 / 不利（提醒后 30 分钟方向收益，带宽 REVIEW_BAND_PCT=0.03%）。
 
 防噪音：Flip 用"区间 + 随波动自适应的缓冲 + 持续确认"，来回震荡时自动降级；共振有冷却时间；
@@ -357,6 +359,7 @@ class Cfg:
         self.act_r25_pct = f("ACT_R25_PCT", 0.34)             # 25 分钟口径的活跃度线：65 天样本里和旧的 0.41%（30 分钟）挑出同样比例（约 18%）的日子
         self.brief3 = b("BRIEF3", self.stage3)                # 简报改版：响铃卡片（三选一建议：可考虑 / 等条件 / 观望）+ 静音详情；0 = 阶段 2 的版面
         self.review3 = b("REVIEW3", self.stage3)              # 收盘复盘精简：当天建议 vs 实际 + 每条提醒一行（有利 / 持平 / 不利）
+        self.brief_v2 = b("BRIEF_V2", True)                   # 第六批：09:55 简报显示层改版（🟢🔴⚪ 方向色 / 逐行对齐 / 关键位加粗）；只在 BRIEF3 开着时生效；0 = 第五批版面
         self.review_band = f("REVIEW_BAND_PCT", 0.03)         # 复盘：+30 分钟方向收益在 ±这个值（%）以内算"持平"
         self.advice_band = f("ADVICE_BAND_PCT", 0.15)         # 复盘："09:55 建议"对不对的带宽（%），和简报概率底数的 ±0.15% 同一条线
 
@@ -648,7 +651,7 @@ def add_footer(text, footer: str):
 
 
 def render_segs(segs, html: bool = True) -> str:
-    """版面片段 → 文本。("b", 文字)=加粗标题；("t", 文字)=普通行；("pre", [行…])=等宽块（数字对齐用）。HTML 模式下所有文字都做转义。"""
+    """版面片段 → 文本。("b", 文字)=加粗标题；("t", 文字)=普通行；("pre", [行…])=等宽块（数字对齐用）；("bq", [行…])=引用框里的加粗行。HTML 模式下所有文字都做转义。"""
     out = []
     for kind, val in segs:
         if kind == "pre":
@@ -656,6 +659,8 @@ def render_segs(segs, html: bool = True) -> str:
             out.append(f"<pre>{esc(body)}</pre>" if html else body)
         elif kind == "b":
             out.append(f"<b>{esc(val)}</b>" if html else str(val))
+        elif kind == "bq":                                  # 引用框里的加粗行（val = [行…]）：关键位强调用；纯文字模式就是普通几行
+            out.append("<blockquote>" + "\n".join(f"<b>{esc(x)}</b>" for x in val) + "</blockquote>" if html else "\n".join(str(x) for x in val))
         else:
             out.append(esc(val) if html else str(val))
     return "\n".join(out)
@@ -3325,6 +3330,507 @@ def b3_sections(ctx: dict, res: dict) -> list:
 
 
 # ----------------------------------------------------------------------------
+# 第六批（BRIEF_V2，2026-12-11）：09:55 简报的"显示层"改版 —— 只改版面，不改任何判断
+#   ① 每一项开头 🟢 = 偏多｜🔴 = 偏空｜⚪ = 中性 / 无倾向；颜色 = 这一项自己的方向（不是胜率）。颜色的阈值全部沿用原来的判断规则（建议清单 / 跨资产打分 / 三维共振），
+#      只有"隔夜亚欧指数 ±0.20% 以内显示 ⚪"是新增的纯显示阈值（不参与任何判断）。
+#   ② 逐行排版；隔夜外盘 / 宏观 / 同类强弱 各标明和 SPY 是同向还是反向；读不到的数据只写"不可用"，不解释（Tick 排在最后、只写"无数据源"）；星级说明 / 各种"概念说明"一律不放。
+#   ③ "站上 X 偏多｜跌破 Y 偏空"两个关键位单独成行、加粗、放进引用框（Telegram 不能放大字号：用加粗 + 大号圆点 + 引用框代替"加大"）。
+#   ④ 等宽对齐：数字列只用 ASCII（半角 + -），中文名称放在每行最后，所以不受中英文字符宽度不一的影响。
+#   ⑤ 金额一律用 M（百万美元）。免责声明只在最后一条消息的末尾放一次。
+# BRIEF_V2=0 → 回到第五批的版面（b3_*）；建议 / 概率 / 跨资产打分 / 触发位由同一份计算结果提供，两种版面数字完全一致。
+# ----------------------------------------------------------------------------
+BV_IDX = (("N225", "日经225"), ("HSI", "恒生"), ("SSEC", "上证"), ("DAX", "DAX"), ("FTSE", "FTSE100"), ("STOXX", "欧洲50"))
+BV_IDX_FLAT = 0.20        # 隔夜外盘：涨跌幅在 ±0.20% 以内显示 ⚪（只影响颜色）
+BV_DOT = {1: "🟢", -1: "🔴", 0: "⚪"}
+BV_READ = {               # 数据公布后的读法（经验规则，和 B3_READ_TEXT 同一套规则，只是用颜色写）
+    "hot": "高于预期=🔴｜低于预期=🟢",
+    "labor": "偏强=🔴｜偏弱=🟢（衰退担忧期反过来）",
+    "fed": "偏鹰=🔴｜偏鸽=🟢",
+    "growth": "高于预期=🟢｜低于预期=🔴",
+    "auction": "需求弱=🔴｜需求强=🟢",
+}
+_BV_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+
+
+def bv_dot(sc) -> str:
+    return BV_DOT.get(sc, "⚪")
+
+
+def bv_usd_m(x, signed: bool = False) -> str:
+    """金额一律用 M：$47.2M / +$1.8M / -$0.3M（四舍五入到 0.0M 时不带正负号）。"""
+    if x is None:
+        return "n/a"
+    v = x / 1e6
+    body = f"${abs(v):.1f}M"
+    if round(abs(v), 1) == 0:
+        return body
+    return ("+" if v > 0 else "-") + body if signed else (("-" if v < 0 else "") + body)
+
+
+def bv_q(ctx: dict, key: str):
+    """公开源行情 → {"v", "prev", "ts"}；没有数值返回 None。"""
+    q = (ctx["data"].get("pub") or {}).get(key) or {}
+    if q.get("v") is None:
+        return None
+    t = parse_iso(q.get("t"))
+    return {"v": q["v"], "prev": q.get("prev"), "ts": t.timestamp() if t else None}
+
+
+def bv_stale(ts, now: datetime) -> str:
+    """数据不是 15 分钟内的 → 行尾加 ○ + 数据时间（和旧版数据表的 ● / ○ 同一个口径）。"""
+    return "" if b2_mark(ts, now) == "●" else f" ○{b2_tstr(ts, now)}"
+
+
+def bv_stale_day(ts, now: datetime) -> str:
+    """亚欧指数收盘早于现在是正常的：只有"不是今天的数据"才标 ○。"""
+    if ts is None:
+        return " ○时间不详"
+    if datetime.fromtimestamp(ts, ET).date() == now.astimezone(ET).date():
+        return ""
+    return f" ○{b2_tstr(ts, now)}"
+
+
+def bv_adv_head(adv: dict) -> str:
+    d = adv.get("d")
+    dot = bv_dot(1 if d == "up" else (-1 if d == "down" else 0))
+    dl = {"up": "偏多", "down": "偏空"}.get(d, "")
+    return {"consider": f"{dot} {dl}：可考虑", "wait": f"{dot} {dl}：等条件", "watch": "⚪ 观望"}[adv["k"]]
+
+
+def bv_next_event(ctx: dict) -> str:
+    nxt, last = b2_next_event(ctx)
+    ev = (f"{hm(nxt[0])} {b2_event_label(ctx, nxt)}（{b2_stars(nxt[1])}）" if nxt
+          else ("今天没有 ★★★ 以上的后续数据" if ctx.get("cal") and ctx["cal"].get("ok") else "日历不可用"))
+    if last:
+        ev = f"刚过 {hm(last[0])} {b2_event_label(ctx, last)}（{b2_stars(last[1])}）" + (f"，接着 {ev}" if nxt else "")
+    return ev
+
+
+def bv_prob_word(res: dict) -> str:
+    """概率 → 一个词（和 b2_lean 同一条规则：多空差 ≥ 8 点且最大方向不低于震荡才算有倾向）。"""
+    lean = res["lean"]
+    if lean == "up":
+        return "倾向偏多"
+    if lean == "down":
+        return "倾向偏空"
+    u, d, r = res["prob"]["final"]
+    return "无倾向" if abs(u - d) < 8 else "无倾向（震荡为主）"
+
+
+def bv_prob_verdict(res: dict) -> str:
+    u, d, r = res["prob"]["final"]
+    gap = abs(u - d)
+    lean = res["lean"]
+    if lean == "up":
+        return f"🟢 多空差 {gap} 点（≥8）→ {bv_prob_word(res)}"
+    if lean == "down":
+        return f"🔴 多空差 {gap} 点（≥8）→ {bv_prob_word(res)}"
+    if gap < 8:
+        return f"⚪ 多空只差 {gap} 点，不到 8 点 → {bv_prob_word(res)}"
+    return f"⚪ 多空差 {gap} 点，但震荡 {r}% 更高 → {bv_prob_word(res)}"
+
+
+def bv_summary_segs(ctx: dict, res: dict, adv: dict, n_msgs: int) -> list:
+    """响铃卡片：第 1 行 = 标题 + 结论（手机锁屏预览）；关键位两行加粗放在引用框里。"""
+    cfg, now, P = ctx["cfg"], ctx["now"], ctx.get("P")
+    u, d, r = res["prob"]["final"]
+    segs = [("b", f"🌅 {cfg.symbol} 简报 {hm(now)}｜{bv_adv_head(adv)}")]
+    if P is None:
+        segs.append(("t", f"{cfg.symbol} 现价不可用"))
+    else:
+        chg = f"（{(P - ctx['prev']) / ctx['prev'] * 100.0:+.2f}%）" if ctx.get("prev") else ""
+        spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+        vw = spy.get("vwap")
+        extra = f"｜VWAP {vw:.2f}" if vw else ""
+        segs.append(("t", f"{cfg.symbol} {P:.2f}{chg}" + ("（5分钟线，非实时）" if ctx.get("P_src") else "") + extra))
+    if adv["k"] == "watch":
+        for w in [x for x in (adv.get("why") or "").split("；") if x and "方向只满足" not in x][:3]:
+            segs.append(("t", f"· {w}"))
+        segs.append(("t", f"· 条件满足：🟢 偏多 {adv['n'][0]}/5｜🔴 偏空 {adv['n'][1]}/5（需 ≥{B3_WAIT_MIN} 项）"))
+    else:
+        if adv["ok"]:
+            segs.append(("t", "✅ 已满足：" + "、".join(adv["ok"])))
+        if adv["miss"]:
+            segs.append(("t", "⬜ 还差：" + "；".join(f"{nm}：{txt}" if nm != "数据窗口" else txt for nm, txt in adv["miss"])))
+        if adv["k"] == "consider":
+            spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+            vw = spy.get("vwap")
+            if vw:
+                segs.append(("t", f"离场参考（你的纪律）：{'多' if adv['d'] == 'up' else '空'}单{'跌破' if adv['d'] == 'up' else '站上'} VWAP {vw:.2f} 就走；动能停滞（3 根 1 分钟不创新高 / 新低）也走"))
+    segs.append(("t", f"下一个重点：{bv_next_event(ctx)}"))
+    trig = res["trig"]
+    q = []
+    if trig["up"]:
+        q.append(f"🟢 站上 {trig['up'][0][0]:.2f} 偏多")
+    if trig["down"]:
+        q.append(f"🔴 跌破 {trig['down'][0][0]:.2f} 偏空")
+    if q:
+        segs.append(("bq", q))
+    segs.append(("t", f"倾向（主观估计）：🟢 {u}%｜🔴 {d}%｜⚪ {r}% → {bv_prob_word(res)}"
+                      + ("（⚠ 盘面数据缺失，只是历史底数）" if not res["prob"]["lines"] else "")))
+    if ctx.get("quiet"):
+        held = ctx.get("held") or []
+        segs.append(("t", f"开盘以来：{len(held)} 条提醒当时没推送，见详情" if held else f"开盘以来（{cfg.win_start}–{cfg.quiet_until}）：没有触发任何提醒"))
+    segs.append(("t", f"详情：后面 {n_msgs} 条静音消息"))
+    return segs
+
+
+_BV_LEAD = re.compile(r"^[^\w一-鿿▲▼]+")
+
+
+def bv_held_line(line: str) -> str:
+    """静默期缓存的一条提醒（"09:33 💨 SPY 快速拉升 ▲偏多｜5分钟 +2.15（703.19→705.35）｜门槛 ±2.00"）→ "09:33 🟢 快速拉升｜5分钟 +2.15（703.19→705.35）"。
+    颜色看箭头：▲ = 🟢、▼ = 🔴；"失效"类（原信号作废）和其它 = ⚪。解析不出时间的原样保留、加 ⚪。"""
+    m = re.match(r"^(\d{1,2}:\d{2})\s+(.*)$", line)
+    if not m:
+        return "⚪ " + line
+    t, rest = m.groups()
+    x, _, v = rest.partition("｜")
+    inval = "失效" in x or "转弱" in x                 # 原信号作废 / 变弱：不是新的方向信号 → ⚪
+    dot = "⚪" if inval else ("🟢" if "▲" in x else ("🔴" if "▼" in x else "⚪"))
+    title = _BV_LEAD.sub("", x).strip()
+    title = re.sub(r"^SPY\s+", "", title)
+    if not inval:
+        title = re.sub(r"\s*[▲▼](偏多|偏空)", "", title).strip()
+    v = re.sub(r"｜?门槛[^｜]*", "", v).strip("｜ ")
+    v = re.sub(r"^原因：", "", v)
+    return f"{t} {dot} {title}" + (f"｜{v}" if v else "")
+
+
+def bv_held_segs(ctx: dict) -> list:
+    cfg = ctx["cfg"]
+    if not ctx.get("quiet"):
+        return []
+    held = ctx.get("held") or []
+    ft = ctx.get("first_t")
+    late = ft is not None and ft.astimezone(ET).time() > (datetime.combine(date(2000, 1, 3), parse_hhmm(cfg.win_start)) + timedelta(minutes=5)).time()
+    if not held and not late:
+        return [("t", f"开盘以来（{cfg.win_start}–{cfg.quiet_until}）：没有触发任何提醒")]
+    segs = [("b", f"开盘以来｜{cfg.win_start}–{cfg.quiet_until} 当时没推送")]
+    if held:
+        segs.append(("t", "\n".join(bv_held_line(h) for h in held)))
+    if late:
+        segs.append(("t", f"（脚本 {hm(ft)} 才开始运行，在此之前的情况没有记录）"))
+    return segs
+
+
+def bv_world_segs(ctx: dict, res: dict) -> list:
+    """隔夜外盘（同向）/ 宏观（反向）/ 同类强弱（同向）三块；每行 = 颜色点 + 数字列（ASCII，右对齐）+ 名称（最后）。"""
+    now, bars = ctx["now"], (ctx["data"].get("bars") or {})
+    im = res["im"]
+    by = {it[0]: it for it in im["items"]}
+    segs, gone = [], []
+
+    rows = []
+    for key, nm in (("ES", "ES期货"),) + BV_IDX:
+        q = bv_q(ctx, key)
+        if not q or not q["prev"]:
+            gone.append(nm)
+            continue
+        chg = (q["v"] - q["prev"]) / q["prev"] * 100.0
+        sc = 1 if chg >= BV_IDX_FLAT else (-1 if chg <= -BV_IDX_FLAT else 0)
+        pct = f"{chg:+.2f}%"
+        rows.append(f"{bv_dot(sc)} {padw(pct, 8, True)}  {nm}" + (bv_stale(q["ts"], now) if key == "ES" else bv_stale_day(q["ts"], now)))
+    if rows:
+        segs += [("b", "隔夜外盘｜和 SPY 同向（涨=偏多）"), ("pre", rows)]
+
+    def macro(sc_key, label, pub_key, proxy, kind, flat: bool = False):
+        sc = 0 if flat else (by[sc_key][2] if sc_key in by else None)
+        q = bv_q(ctx, pub_key)
+        if q:
+            v, pv = q["v"], q["prev"]
+            if kind == "y":
+                val = f"{v:.3f}%"
+                chg = "n/a" if pv is None else f"{(v - pv) * 100.0:+.1f}bp"
+            else:
+                val = f"{v:,.2f}"
+                chg = "n/a" if not pv else f"{(v - pv) / pv * 100.0:+.2f}%"
+            return f"{bv_dot(sc)} {padw(val, 8, True)} {padw(chg, 8, True)}  {label}" + bv_stale(q["ts"], now)
+        sm = bars.get(proxy)
+        if sm and sm.get("last") is not None:
+            c = b2_chg(sm, "prev")
+            star = c is None
+            c = b2_chg(sm, "open") if star else c
+            chg = "n/a" if c is None else f"{c:+.2f}%"
+            val = f"{sm['last']:.2f}"
+            return f"{bv_dot(sc)} {padw(val, 8, True)} {padw(chg, 8, True)}  {B2_PROXY_NAME[proxy]}" + ("（较开盘）" if star else "") + bv_stale(sm.get("last_t"), now)
+        gone.append(label.split("（")[0])
+        return None
+
+    mrows = [r for r in (macro("VIX", "VIX", "VIX", "VIXY", "px"),
+                         macro("US10Y", "美债10Y", "US10Y", "IEF", "y"),
+                         macro("DXY", "美元DXY", "DXY", "UUP", "px"),
+                         macro(None, "WTI原油（和SPY关系不定）", "WTI", "USO", "px", flat=True)) if r]
+    if mrows:
+        segs += [("b", "宏观｜VIX·美债·美元 和 SPY 反向（涨=压力）"), ("pre", mrows)]
+
+    spy_o = b2_chg(bars.get("SPY"), "open")
+    prow = []
+    for s_ in ("QQQ", "SMH"):
+        it, sm = by.get(s_), bars.get(s_)
+        if not it or it[2] is None or not sm or spy_o is None:
+            gone.append(s_)
+            continue
+        a = b2_chg(sm, "open")
+        pct = f"{a:+.2f}%"
+        prow.append(f"{bv_dot(it[2])} {s_}  {padw(pct, 8, True)}  {({1: '强于', -1: '弱于', 0: '同步'})[it[2]]}SPY {a - spy_o:+.2f}")
+    it, h = by.get("HYG"), bars.get("HYG")
+    if it and it[2] is not None and h:
+        co = b2_chg(h, "open")
+        pct = "n/a" if co is None else f"{co:+.2f}%"
+        prow.append(f"{bv_dot(it[2])} HYG  {padw(pct, 8, True)}  {({1: '信用偏风险偏好', -1: '信用偏避险', 0: '信用中性'})[it[2]]}")
+    else:
+        gone.append("HYG")
+    if prow:
+        segs += [("b", "同类强弱｜较开盘涨跌" + (f"（SPY {spy_o:+.2f}%）" if spy_o is not None else "") + "，和 SPY 同向"), ("pre", prow)]
+    if im.get("n", 0) > 0:
+        tide_it = by.get("TIDE")
+        extra = f"｜含全市场期权资金 {tide_it[2]:+d}" if tide_it and tide_it[2] is not None else ""
+        part = f"｜{im['n']}/{len(im['items'])} 项有数据" if im["n"] < len(im["items"]) else ""
+        segs.append(("t", f"跨资产合计 {bv_dot(res['dims']['inter'])} {im['score']:+d}{part}{extra}"))
+    gone.append("Tick（无数据源）")                # 你 12/11 的要求：Tick 排到最后、直接说无数据源（UW 和免费公开源都没有），不写读法
+    segs.append(("t", "不可用：" + "、".join(gone)))
+    return segs
+
+
+def bv_reading(ev: dict) -> str:
+    nm = (ev.get("name") or "").lower()
+    if b2_is_speaker(ev):
+        return BV_READ["fed"]
+    for pat, key in B3_READ_RULES:
+        if re.search(pat, nm):
+            return BV_READ[key]
+    return ""
+
+
+def bv_cal_segs(ctx: dict) -> list:
+    """今天的数据：⏳ = 待公布（附读法：高于 / 低于预期各偏哪边）；⚪ = 已公布（UW 不给实际值，没法判断多空）。"""
+    now, cal = ctx["now"], ctx.get("cal")
+    if not cal or not cal.get("ok") or cal.get("date") != ctx["day"]:
+        return [("t", "今天的数据：日历不可用")]
+    rows = []
+    for ev in cal.get("events") or []:
+        t = parse_iso(ev.get("t"))
+        if t is not None:
+            n, note = b2_event_stars(ev)
+            rows.append((t, n, note, ev))
+    if not rows:
+        return [("t", "今天的数据：没有登记的定时事件")]
+    big = sorted([r for r in rows if r[1] >= 2], key=lambda r: (-r[1], r[0]))[:8]
+    big.sort(key=lambda r: r[0])
+    omit = len(rows) - len(big)
+    lines = []
+    for t, n, note, ev in big:
+        pending = t.timestamp() > now.timestamp()
+        spk = b2_is_speaker(ev) and not re.search(r"press conference", (ev.get("name") or "").lower())
+        nm = short_speaker(ev["name"]) if spk else ev["name"][:36]
+        nums = "" if spk else f"｜预期 {b2_numfmt(ev.get('fc')) or '—'}｜前值 {b2_numfmt(ev.get('prev')) or '—'}"
+        rd = bv_reading(ev)
+        lines.append(f"{'⏳' if pending else '⚪'} {hm(t)} {b2_stars(n)} {nm}{nums}" + ("" if pending else "｜已公布")
+                     + (f"\n    {rd}" if pending and rd and n >= 3 else ""))
+    segs = [("b", "今天的数据｜ET｜⏳待公布 ⚪已公布"), ("t", "\n".join(lines))]
+    if omit:
+        segs.append(("t", f"（另有 {omit} 项次要数据未列出）"))
+    return segs
+
+
+def bv_ladder(ctx: dict, res: dict, levels: list) -> list:
+    """关键价位梯子：只留"可作触发位"的价位且离现价 ≤1.2%，加现价一行；两个触发位的行尾标出对应的偏多 / 偏空。数字列在前、名称在最后。"""
+    P = ctx.get("P")
+    if P is None:
+        return []
+    trig = res["trig"]
+    up_px = trig["up"][0][0] if trig["up"] else None
+    dn_px = trig["down"][0][0] if trig["down"] else None
+    low_value = {"磁吸", "Call OI峰", "Put OI峰"}
+    out, placed = [], False
+    for px, nm, tg in levels:
+        if not tg or abs(px - P) / P > 0.012:
+            continue
+        if not placed and px < P:
+            out.append(f"{P:7.2f} {'=' * 13}  现价")
+            placed = True
+        names = [x for x in nm.split("/") if x]
+        keep = [x for x in names if x not in low_value] or names
+        mark = ""
+        if up_px is not None and abs(px - up_px) < 0.005:
+            mark = " ← 站上偏多"
+        elif dn_px is not None and abs(px - dn_px) < 0.005:
+            mark = " ← 跌破偏空"
+        dlt = round(px - P, 2) + 0.0
+        pc = round(dlt / P * 100.0, 1) + 0.0
+        out.append(f"{px:7.2f} {dlt:+6.2f} {pc:+5.1f}%  {'/'.join(keep)}{mark}")
+    if not placed:
+        out.append(f"{P:7.2f} {'=' * 13}  现价")
+    return out
+
+
+def bv_opt_segs(ctx: dict, res: dict, levels: list) -> list:
+    P, data, cfg = ctx.get("P"), ctx["data"], ctx["cfg"]
+    scope = ctx.get("scope") or "0DTE"
+    segs = [("b", f"SPY 期权｜{scope}")]
+    L = []
+    x0 = ctx.get("x0")
+    if x0 and x0.get("ca") is not None and x0.get("pa") is not None:
+        ca, pa = x0["ca"], x0["pa"]
+        sc = 0
+        if ca > 0 and pa > 0:
+            rt = ca / pa
+            sc = 1 if rt >= 1.3 else (-1 if rt <= 1 / 1.3 else 0)
+        L.append(f"{bv_dot(sc)} 买方权利金 Call {bv_usd_m(ca)}｜Put {bv_usd_m(pa)}｜Call:Put = {ratio_text(ca, pa).replace(' ', '')} → {({1: '偏多', -1: '偏空', 0: '中性'})[sc]}"
+                 + (f"｜沿用 {ctx['x0_age']} 分钟前的汇总" if ctx.get("x0_age") else ""))
+    else:
+        L.append("⚪ 买方权利金：不可用")
+    t = ctx.get("tide10")
+    win = cfg.tide_window_min
+    if t and t.get("S") is not None:
+        z = t.get("z")
+        sc = 0 if z is None else (1 if z >= 1 else (-1 if z <= -1 else 0))
+        L.append(f"{bv_dot(sc)} 近{win:.0f}分钟净倾向 {bv_usd_m(t['S'], True)}（{'基线积累中' if z is None else f'z={z:+.1f}'}｜SPY 全部到期）")
+    else:
+        L.append(f"⚪ 近{win:.0f}分钟净倾向：不可用")
+    flip, side = ctx.get("flip"), ctx.get("flip_side")
+    if flip is None:
+        flip = (ctx.get("prim") or {}).get("flip")
+    if flip is not None and P is not None:
+        confirmed = side in ("above", "below")
+        above = (side == "above") if confirmed else (P >= flip)
+        L.append(f"{bv_dot(1 if above else -1)} 现价在 Flip {flip:.2f} {'上方' if above else '下方'}：" + ("正Gamma，波动易被压制" if above else "负Gamma，波动易放大，破位易走趋势")
+                 + ("" if confirmed else "（区内，未确认）"))
+    else:
+        L.append("⚪ Gamma Flip：不可用")
+    g = ctx.get("greek")
+    if g:
+        L.append(f"⚪ 日度净Gamma 偏{'正' if g['net'] > 0 else '负'}（{g['ratio'] * 100:+.0f}%，OI口径）")
+    em = data.get("em")
+    base = P if P is not None else ((data.get("bars") or {}).get("SPY") or {}).get("last")
+    if em and base:
+        iv = em.get("iv")
+        ivt = f"｜IV {iv * 100 if iv < 3 else iv:.1f}%" if iv is not None else ""
+        L.append(f"⚪ 预期波动 ±{em['em']:.2f}（±{em['emp'] * 100:.2f}%）→ {base - em['em']:.2f}–{base + em['em']:.2f}{ivt}")
+    else:
+        L.append("⚪ 预期波动：不可用")
+    oi = data.get("oi")
+    if oi:
+        where = ""
+        if P is not None:
+            where = "｜在现价下方：支撑 / 磁吸" if oi["tot"][0] < P else ("｜在现价上方：阻力 / 磁吸" if oi["tot"][0] > P else "｜就在现价")
+        L.append(f"⚪ 最大持仓 {oi['tot'][0]:g}（Put {oi['tot'][2]:,.0f}／Call {oi['tot'][1]:,.0f}）{where}")
+    else:
+        L.append("⚪ 最大持仓：不可用")
+    segs.append(("t", "\n".join(L)))
+    lad = bv_ladder(ctx, res, levels)
+    if lad:
+        segs += [("b", "关键价位"), ("pre", lad)]
+    else:
+        segs.append(("t", "关键价位：不可用"))
+    return segs
+
+
+def bv_prob_segs(ctx: dict, res: dict) -> list:
+    cfg = ctx["cfg"]
+    u, d, r = res["prob"]["final"]
+    ref = b2_base(cfg).get("ref", "10:00")
+    segs = [("b", f"概率｜{ref}→收盘｜主观估计、未校准"),
+            ("t", f"🟢 偏多 {u}%｜🔴 偏空 {d}%｜⚪ 震荡 {r}%\n{bv_prob_verdict(res)}")]
+    if not res["prob"]["lines"]:
+        segs.append(("t", "⚠ 盘面数据缺失：这只是历史底数，不含今天的信息"))
+    L = b2_laws(cfg)
+    spy = (ctx["data"].get("bars") or {}).get("SPY") or {}
+    if spy.get("orb_hi") is not None and spy.get("orb_lo") is not None and spy.get("open"):
+        r30p = (spy["orb_hi"] - spy["orb_lo"]) / spy["open"] * 100.0
+        k = 0 if r30p < L["r30_t1"] else (1 if r30p < L["r30_t2"] else 2)
+        segs.append(("t", f"⚪ 今天波动{('偏小', '中间', '偏大')[k]}档：{b2_open_lbl(cfg)}振幅 {r30p:.2f}%，同档日子 {ref}→收盘 高低差均值 {L['rest'][k]:.2f}%"
+                          + (" → 止损留余量" if k == 2 else "")))
+    return segs
+
+
+def bv_news_segs(ctx: dict) -> list:
+    """财报 / 新闻：有内容才列；读不到写"不可用"；没有就不占行。"""
+    data, now = ctx["data"], ctx["now"]
+    L = []
+    e = data.get("earn")
+    if e is None:
+        L.append("盘前财报：不可用")
+    elif e["top"]:
+        L.append("盘前财报：" + "；".join(f"{'🔹' if x['mega'] else ''}{x['sym']}" + (f"（预期EPS {x['eps']:.2f}" + (f"｜实际 {x['act']:.2f}" if x.get('act') is not None else "") + "）" if x.get("eps") is not None else "")
+                                      for x in e["top"]) + (f"；另 {e['more']} 家" if e.get("more") else ""))
+    ah = data.get("earn_ah")
+    if ah is None:
+        L.append("盘后财报：不可用")
+    elif ah["top"]:
+        L.append("盘后财报：" + "、".join(f"🔹{x['sym']}" for x in ah["top"]) + "（尾盘前后留意）")
+    nw = data.get("news")
+    if nw is None:
+        L.append("重大新闻：不可用")
+    else:
+        for x in (nw.get("items") or [])[:3]:
+            src = _BV_MD_LINK.sub(r"\1", x.get("src") or "")
+            L.append(f"📰 {b2_tstr(x['t'], now)} {str(x['text'])[:120]}" + (f"（{src}）" if src else ""))
+    return [("b", "财报·新闻"), ("t", "\n".join(L))] if L else []
+
+
+def bv_foot_segs(ctx: dict) -> list:
+    now, data = ctx["now"], ctx["data"]
+    parts = []
+    if ctx.get("P_ts"):
+        parts.append(f"价格 {b2_tstr(ctx['P_ts'], now)}")
+    pts = []
+    for k in ("VIX", "US10Y", "DXY", "WTI", "ES"):
+        t = parse_iso(((data.get("pub") or {}).get(k) or {}).get("t"))
+        if t:
+            pts.append(t.timestamp())
+    if pts:
+        parts.append(f"宏观 {b2_tstr(max(pts), now)}")
+    x0 = ctx.get("x0")
+    if x0 and x0.get("fetched"):
+        parts.append(f"0–1日汇总 {hm(parse_iso(x0['fetched']))}")
+    td = ctx.get("tide10") or {}
+    if isinstance(td.get("last"), datetime):
+        parts.append(f"净权利金 {hm(td['last'])}")
+    t0 = parse_iso(data.get("t"))
+    if t0:
+        parts.append(f"取数 {hm(t0)}")
+    segs = []
+    if parts:
+        segs.append(("t", "数据时间(ET)：" + "｜".join(parts)))
+    segs.append(("t", DISCLAIMER))
+    return segs
+
+
+def bv_sections(ctx: dict, res: dict, adv: dict) -> list:
+    """静音详情的各节（固定顺序）；某一节出错只影响那一节。"""
+    out_secs = []
+    levels = b2_levels(ctx)
+
+    def spaced(segs):
+        """每个小标题（粗体行）前空一行，一块一块好分辨（等宽表 / 引用框后面紧跟的标题也一样空一行）。"""
+        out = [("t", "")]
+        for i, sg in enumerate(segs):
+            if sg[0] == "b" and i > 0:
+                out.append(("t", ""))
+            out.append(sg)
+        return out
+
+    def add(key, fn):
+        try:
+            segs = fn()
+            if segs:
+                out_secs.append((key, spaced(segs)))
+        except Exception as e:  # noqa: BLE001
+            out_secs.append((key, [("t", ""), ("t", f"⚠ 简报的「{key}」这一节生成出错（{type(e).__name__}），其余部分不受影响。")]))
+
+    add("开盘以来", lambda: bv_held_segs(ctx))
+    add("外盘宏观", lambda: bv_world_segs(ctx, res))
+    add("日历", lambda: bv_cal_segs(ctx))
+    add("期权", lambda: bv_opt_segs(ctx, res, levels))
+    add("概率", lambda: bv_prob_segs(ctx, res))
+    add("财报新闻", lambda: bv_news_segs(ctx))
+    add("数据时间", lambda: bv_foot_segs(ctx))
+    return out_secs
+
+
+# ----------------------------------------------------------------------------
 # 引擎：逐周期更新信号 → 事件 → 共振 → 推送队列
 # ----------------------------------------------------------------------------
 class Engine:
@@ -5094,7 +5600,8 @@ class Engine:
         return {"cfg": cfg, "now": now, "x0_age": x0_age, "held": self.held_lines(), "quiet": bool(cfg.quiet), "first_t": ft, "day": d_et.isoformat(), "early": bool(cfg.cal_guard and d_et in NYSE_EARLY_CLOSE), "P": P,
                 "P_ts": p_ts, "P_src": p_src, "data": data, "prev": prev, "prev_d": prev_d, "prev_src": prev_src,
                 "prim": v.get("prim") or {}, "flip": zone["center"] if zone else None, "flip_side": s["zone"].get("side"), "greek": s.get("greek"),
-                "x0": x0, "scope": self.flow_scope(), "x0_exps": exps, "act": s.get("act"), "cal": s.get("cal")}
+                "x0": x0, "scope": self.flow_scope(), "x0_exps": exps, "act": s.get("act"), "cal": s.get("cal"),
+                "tide10": v.get("tide")}                    # SPY 近 N 分钟净权利金（BRIEF_V2 的"近10分钟净倾向"用，和提醒卡里是同一个数）
 
     def build_brief2(self, now, P):
         """→ (响铃摘要文本, [详细消息文本…], lean)。详细消息按固定顺序：数据表 / 三剑客 / 日历 / 财报新闻 / 期权结构 / 概率 / 点评 / 纪律与规律。"""
@@ -5102,8 +5609,17 @@ class Engine:
         res = b2_sections(self.b2_ctx(now, P))
         if cfg.brief3:                                   # 第五批：新版面（响铃卡片 = 三选一建议；静音详情 = 精简各节 + 开盘以来发生的事）
             adv = b3_advice(res["ctx"], res)
-            msgs = b2_pack(cfg, res["ctx"], {"sections": b3_sections(res["ctx"], res)})
-            summ = render_segs(b3_summary_segs(res["ctx"], res, adv, len(msgs)), html=cfg.fmt_v2)
+            msgs = summ = None
+            if cfg.brief_v2:                              # 第六批：新版面；任何一步出错都退回第五批版面，简报不能因为改版而发不出来
+                try:
+                    msgs = b2_pack(cfg, res["ctx"], {"sections": bv_sections(res["ctx"], res, adv)})
+                    summ = render_segs(bv_summary_segs(res["ctx"], res, adv, len(msgs)), html=cfg.fmt_v2)
+                except Exception as e:  # noqa: BLE001
+                    log(f"简报新版面（BRIEF_V2）生成出错，改用第五批版面：{type(e).__name__}: {safe(e)}")
+                    msgs = summ = None
+            if msgs is None:
+                msgs = b2_pack(cfg, res["ctx"], {"sections": b3_sections(res["ctx"], res)})
+                summ = render_segs(b3_summary_segs(res["ctx"], res, adv, len(msgs)), html=cfg.fmt_v2)
             lean = {"d": res["lean"], "p": list(res["prob"]["final"]), "at": hm(now),
                     "adv": {"k": adv["k"], "d": adv["d"], "px": adv["px"], "at": hm(now), "label": adv["label"],
                             "ok": adv["ok"], "miss": [m[0] for m in adv["miss"]], "n": list(adv["n"])}}
@@ -7486,6 +8002,9 @@ def sample_messages(cfg: Cfg, now) -> list:
                 rel(-6, "ISM Manufacturing PMI", fc="49.5", prev="48.7"), rel(-6, "JOLTS Job Openings", fc="7500000", prev="7670000"),
                 rel(29, "Fed Vice Chair Williams Speaks"), rel(180, "10-Year Note Auction", prev="4.05%"), rel(240, "FOMC Meeting Minutes", type="fomc")]}
             e.s["b2"] = {"day": today, "tried": iso(now_b), "data": b2_sample_data(now_b, today), "sent": False}
+            if cfg.brief_v2:                                # 第六批：样张里脚本"09:30 就在跑"、净权利金是"简报前 20 秒"的（否则会显示"脚本 20:30 才开始运行"和 22:39 的数据时间）
+                e.s["session"]["first_t"] = iso(now_b - timedelta(minutes=25))
+                e.view["tide"] = dict(e.view["tide"], last=now_b - timedelta(seconds=20))
             if cfg.quiet:                                   # 阶段 3：样张里带一小段"开盘以来发生的事"（示意）
                 e.s["held"] = [{"t": iso(now_b - timedelta(minutes=17)), "k": "fastmove", "s": False, "x": "💨 SPY 快速下杀 ▼偏空", "v": "（样张示意）10分钟内 721.10→718.60"},
                                {"t": iso(now_b - timedelta(minutes=9)), "k": "fliphold", "s": False, "x": "📍 SPY Flip下方站稳 15分钟 ▼偏空", "v": "（样张示意）距 Flip -0.85"}]
