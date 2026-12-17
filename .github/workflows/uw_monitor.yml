@@ -191,6 +191,8 @@ jobs:
           ADVICE_BAND_PCT: ${{ vars.ADVICE_BAND_PCT }}
           # 2026-12-11 第六批：09:55 简报显示层改版（只改版面、不改判断；🟢偏多 🔴偏空 ⚪中性 / 逐行对齐 / 关键位加粗）。默认开启；出问题在 Variables 里新建 BRIEF_V2 = 0 就回到第五批版面（不用改代码）
           BRIEF_V2: ${{ vars.BRIEF_V2 }}
+          # 2026-12-15 第七批：🐋 巨额单提醒最前面按方向加三个点（偏空 🔴🔴🔴 / 偏多 🟢🟢🟢；只改显示、不改触发条件）。默认开启；出问题在 Variables 里新建 WHALE_DOTS = 0 就回到原样式（不用改代码）
+          WHALE_DOTS: ${{ vars.WHALE_DOTS }}
           # 回测专用（只在 mode=backtest 时用到）：滑点（美元/张，默认 0.03）、入场延迟（分钟，默认 0）、大单分类回测天数（默认 5，0=不做）
           BT_SLIPPAGE: ${{ vars.BT_SLIPPAGE }}
           BT_DELAY_MIN: ${{ vars.BT_DELAY_MIN }}
