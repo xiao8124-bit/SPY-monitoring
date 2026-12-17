@@ -88,6 +88,8 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
                            取消静态的"出手纪律"。简报这一刻 0–1 日汇总读不到时，沿用 30 分钟内的最近一次（标明几分钟前）。
   简报显示层 BRIEF_V2        第六批（2026-12-11，只改版面、不改判断；BRIEF_V2=0 = 第五批版面）：每项 🟢偏多 / 🔴偏空 / ⚪中性；隔夜外盘 / 宏观 / 同类强弱逐行、标明和 SPY 同向还是反向；"站上 X 偏多｜跌破 Y 偏空"加粗放进引用框；
                            读不到的数据只写"不可用"（Tick 永远是最后一项：Tick（无数据源））；删星级说明 / 各种概念说明 / 底数与三条规律的推导；资金只看 SPY（0–1 日买方权利金 + 近 10 分钟净倾向）；金额一律用 M；免责声明只在最后放一次；新版出错自动退回第五批版面。
+  巨额单方向点 WHALE_DOTS    第七批（2026-12-15，只改显示、不改触发条件；WHALE_DOTS=0 = 原样式）：🐋 巨额单提醒最前面按方向加三个点——偏空 🔴🔴🔴、偏多 🟢🟢🟢（方向不明不加）；
+                           三个点只表示方向、不表示强度。09:55 简报"开盘以来"里的缓存行不变（那里每行本来就有一个方向色点）。
   收盘复盘 REVIEW3           精简：当天建议 vs 实际结果（观望 / 等条件：之后没走出 ±ADVICE_BAND_PCT% = 合理；可考虑：顺方向 ±REVIEW_BAND_PCT%）+ 每条提醒按"入场"判 有利 / 持平 / 不利（提醒后 30 分钟方向收益，带宽 REVIEW_BAND_PCT=0.03%）。
 
 防噪音：Flip 用"区间 + 随波动自适应的缓冲 + 持续确认"，来回震荡时自动降级；共振有冷却时间；
@@ -360,6 +362,7 @@ class Cfg:
         self.brief3 = b("BRIEF3", self.stage3)                # 简报改版：响铃卡片（三选一建议：可考虑 / 等条件 / 观望）+ 静音详情；0 = 阶段 2 的版面
         self.review3 = b("REVIEW3", self.stage3)              # 收盘复盘精简：当天建议 vs 实际 + 每条提醒一行（有利 / 持平 / 不利）
         self.brief_v2 = b("BRIEF_V2", True)                   # 第六批：09:55 简报显示层改版（🟢🔴⚪ 方向色 / 逐行对齐 / 关键位加粗）；只在 BRIEF3 开着时生效；0 = 第五批版面
+        self.whale_dots = b("WHALE_DOTS", True)               # 第七批：巨额单提醒最前面加三个方向点（偏空 🔴🔴🔴 / 偏多 🟢🟢🟢）；只表示方向、不表示强度；0 = 原样式
         self.review_band = f("REVIEW_BAND_PCT", 0.03)         # 复盘：+30 分钟方向收益在 ±这个值（%）以内算"持平"
         self.advice_band = f("ADVICE_BAND_PCT", 0.15)         # 复盘："09:55 建议"对不对的带宽（%），和简报概率底数的 ±0.15% 同一条线
 
@@ -3937,6 +3940,7 @@ class Engine:
         txt = strip_html(item["text"]) if item.get("html") else str(item["text"])
         lines = [x.strip() for x in txt.splitlines() if x.strip()]
         first = re.sub(r"\s*·\s*\d{1,2}:\d{2}(:\d{2})?\s*ET.*$", "", lines[0]) if lines else ""
+        first = re.sub(r"^(?:🔴🔴🔴|🟢🟢🟢)\s*", "", first)           # 巨额单最前面的三个方向点不进缓存：简报"开盘以来"每行自己会加一个方向色点
         h = s.setdefault("held", [])
         h.append({"t": item["t"], "k": item.get("kind"), "s": bool(item.get("silent")), "x": first[:90], "v": (lines[1] if len(lines) > 1 else "")[:80]})
         del h[:-80]
@@ -4719,7 +4723,7 @@ class Engine:
                         self.queue_push(now, "mega", self.build_whale(now, P, e), silent=bool(cfg.loud_tiers and not buy),
                                         P=P, d=d, brief=e["text"])
                     else:
-                        self.queue_push(now, "mega", self.build_simple(now, P, "🐋", f"{cfg.symbol} 巨额单", e["text"]), silent=False,
+                        self.queue_push(now, "mega", self.build_simple(now, P, f"{self.whale_dots(d)}🐋", f"{cfg.symbol} 巨额单", e["text"]), silent=False,
                                         P=P, d=d, brief=e["text"])
                 continue
             if d in conf_dirs:
@@ -4987,14 +4991,21 @@ class Engine:
                                f"{pct_change(P, run['start_price']):+.2f}%）已被这次反向共振取代"))
         return self.v2_build(now, P, self.conf_title(now, d, count, kind), verdict, d=d, extra=extra, ctx=True, ctx_d=d)
 
+    def whale_dots(self, d) -> str:
+        """巨额单提醒最前面的三个方向点（第七批，2026-12-15）：偏空 🔴🔴🔴、偏多 🟢🟢🟢；方向不明 / 没有方向不加。
+        只表示方向、不表示强度；WHALE_DOTS=0 → 空串（原样式）。末尾带一个空格，直接拼在 🐋 前面。"""
+        if not getattr(self.cfg, "whale_dots", True):
+            return ""
+        return {"up": "🟢🟢🟢 ", "down": "🔴🔴🔴 "}.get(d, "")
+
     def build_whale(self, now, P, e):
         cfg = self.cfg
         tag = e.get("tag") or "0DTE"                      # 到期标签：0DTE / 1DTE 12/01 …（旧状态里没有 tag 就当 0DTE）
         if not cfg.fmt_v2:
-            return self.build_simple(now, P, "🐋", f"{cfg.symbol} {tag} 巨额单", e["text"])
+            return self.build_simple(now, P, f"{self.whale_dots(e.get('dir'))}🐋", f"{cfg.symbol} {tag} 巨额单", e["text"])
         d, buy = e["dir"], e.get("side") == "ask"
         lab = dir_label(d) if d in ("up", "down") else "方向不明"
-        head = f"🐋 {cfg.symbol} {tag} 巨额单{'' if buy else '（卖出）'} {lab} · {hm(now)} ET"
+        head = f"{self.whale_dots(d)}🐋 {cfg.symbol} {tag} 巨额单{'' if buy else '（卖出）'} {lab} · {hm(now)} ET"
         g = []
         if e.get("delta") is not None:
             g.append(f"Δ{e['delta']:+.2f}")
