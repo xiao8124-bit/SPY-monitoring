@@ -193,6 +193,11 @@ jobs:
           BRIEF_V2: ${{ vars.BRIEF_V2 }}
           # 2026-12-15 第七批：🐋 巨额单提醒最前面按方向加三个点（偏空 🔴🔴🔴 / 偏多 🟢🟢🟢；只改显示、不改触发条件）。默认开启；出问题在 Variables 里新建 WHALE_DOTS = 0 就回到原样式（不用改代码）
           WHALE_DOTS: ${{ vars.WHALE_DOTS }}
+          # 2026-12-19 第八批：【动量】块改成分点版（一条一行、🟢🔴 表示涨跌方向；20 分钟那条规则改名"20分钟拉升/下杀"，不再和 5 分钟的"快速异动"同名；只改显示、不改触发条件）。默认开启；出问题在 Variables 里新建 MOM_V2 = 0 就回到原样式（不用改代码）
+          MOM_V2: ${{ vars.MOM_V2 }}
+          # 2026-12-19 第八批：点位梯子加第 6 行 Max Pain（UW max-pain 接口，今天到期那一行；UW 还没出今天的就先用最近一份、行尾写它的日期）。默认开启；出问题在 Variables 里新建 MAXPAIN = 0 就回到 5 个点位（不用改代码）；MAXPAIN_RETRY_SECONDS = 没取到 / 还是昨天的数据时隔多少秒再取（默认 600）
+          MAXPAIN: ${{ vars.MAXPAIN }}
+          MAXPAIN_RETRY_SECONDS: ${{ vars.MAXPAIN_RETRY_SECONDS }}
           # 回测专用（只在 mode=backtest 时用到）：滑点（美元/张，默认 0.03）、入场延迟（分钟，默认 0）、大单分类回测天数（默认 5，0=不做）
           BT_SLIPPAGE: ${{ vars.BT_SLIPPAGE }}
           BT_DELAY_MIN: ${{ vars.BT_DELAY_MIN }}
