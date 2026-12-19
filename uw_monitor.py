@@ -25,7 +25,8 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
          Flip 迁移、墙位同向移动只作为辅助证据。墙位按行权价的 OI gamma 取近端峰值；离现价不足 0.1% 的大持仓行权价
          视为"磁吸位"、不当作墙（价格钉在它上面时不会反复报突破），价格从远处走近某堵墙时才锁定它
   动量   快速异动（默认：5 分钟内单向走出 $2，同方向走得更远会继续提醒；FASTMOVE_MINUTES=10、FASTMOVE_SIGMA_MULT=2.5 可改回
-         旧规则"10 分钟 / 2.5 倍近期波动"）/ 破位后继续延伸（每 0.2%）/ 价格里程碑
+         旧规则"10 分钟 / 2.5 倍近期波动"）/ 20 分钟拉升·下杀（20 分钟内单向走出 ≥0.30% 且超过 2 倍近期波动；第八批前也叫"快速拉升/下杀"，现在和 5 分钟的快速异动分开命名）/
+         破位后继续延伸（每 0.2%）/ 价格里程碑
   资金流 近 10 分钟净权利金（call 净 − put 净）异常偏离（z 分数）、同向大单合计、单笔巨额单；
          大单在面板里按"买Call／卖Put／买Put／卖Call"拆开显示（含全天累计）
 
@@ -90,6 +91,10 @@ SPY 期权结构 + 资金流 实时监控（Unusual Whales API）→ Telegram
                            读不到的数据只写"不可用"（Tick 永远是最后一项：Tick（无数据源））；删星级说明 / 各种概念说明 / 底数与三条规律的推导；资金只看 SPY（0–1 日买方权利金 + 近 10 分钟净倾向）；金额一律用 M；免责声明只在最后放一次；新版出错自动退回第五批版面。
   巨额单方向点 WHALE_DOTS    第七批（2026-12-15，只改显示、不改触发条件；WHALE_DOTS=0 = 原样式）：🐋 巨额单提醒最前面按方向加三个点——偏空 🔴🔴🔴、偏多 🟢🟢🟢（方向不明不加）；
                            三个点只表示方向、不表示强度。09:55 简报"开盘以来"里的缓存行不变（那里每行本来就有一个方向色点）。
+  动量块分点版 MOM_V2        第八批（2026-12-19，只改显示、不改触发条件；MOM_V2=0 = 原样式）：【动量】改成一条一行，涨跌方向用 🟢🔴；第一行写状态——面板 / 不带方向的提醒：平稳｜接近异动门槛｜快速异动中；带方向的提醒：✓ 同向（快速下杀 / 破位延续 / 20分钟下杀…）或 ✗ 暂无同向（写还差多少）。
+                           20 分钟那条规则改名"20分钟拉升/下杀"，不再和 5 分钟的"快速异动"同名；面板里单独的"快速异动门槛""追踪"两行并进动量块；面板"最近信号"里动量类的行加方向点。收盘摘要里的【动量】不动。
+  Max Pain 点位 MAXPAIN      第八批：点位梯子加第 6 行 Max Pain（UW max-pain 接口里"今天到期"那一行）。UW 按天出这个数（基于未平仓量，盘中不变）：每天先取一次；UW 还没出今天的 → 先用最近一份、行尾写那份数据的日期（如"Max Pain 12/18"），每 10 分钟再取一次，出了就换成今天的（行尾不再写日期）；
+                           读不到 / 今天到期没有这一行 → 不显示这一行（面板"不可用接口"里会写）。只是参考位，不参与任何触发判断。MAXPAIN=0 = 梯子还是 5 个点位。
   收盘复盘 REVIEW3           精简：当天建议 vs 实际结果（观望 / 等条件：之后没走出 ±ADVICE_BAND_PCT% = 合理；可考虑：顺方向 ±REVIEW_BAND_PCT%）+ 每条提醒按"入场"判 有利 / 持平 / 不利（提醒后 30 分钟方向收益，带宽 REVIEW_BAND_PCT=0.03%）。
 
 防噪音：Flip 用"区间 + 随波动自适应的缓冲 + 持续确认"，来回震荡时自动降级；共振有冷却时间；
@@ -130,7 +135,7 @@ DISCLAIMER = "⚠ 描述性提示，非交易建议"
 SRC_LABEL = {"oi": "OI口径", "vol": "成交口径"}
 CAP_LABEL = {"quote": "实时价格", "state": "备用价格", "lv_primary": "点位(OI)", "lv_live": "点位(盘中)", "ticks": "净权利金",
              "flow": "大单提醒", "greek": "日度Gamma", "strikes": "按行权价墙位", "ticks_prev": "前一日资金流基线",
-             "x0": "0DTE当日买卖汇总"}
+             "x0": "0DTE当日买卖汇总", "maxpain": "Max Pain"}
 
 # ----------------------------------------------------------------------------
 # 脱敏与日志
@@ -230,7 +235,7 @@ class Cfg:
         self.struct_fresh_min = f("STRUCT_FRESH_MIN", 180)
 
         # 动量：快速异动（impulse）+ 破位后延伸（continuation）；里程碑（milestone）只用于面板/可选的单独推送
-        self.impulse_pct = f("IMPULSE_PCT", 0.30)             # 快速异动的最小幅度（下限）
+        self.impulse_pct = f("IMPULSE_PCT", 0.30)             # 20 分钟拉升/下杀的最小幅度（下限）；第八批前叫"快速异动"，现在和 5 分钟的快速异动（FASTMOVE）分开命名
         self.impulse_sigma = f("IMPULSE_SIGMA", 2.0)          # 且需超过 2 倍近期波动（随行情自适应）
         self.impulse_min = f("IMPULSE_MINUTES", 20)
         self.cont_pct = f("CONTINUATION_PCT", 0.20)
@@ -363,6 +368,9 @@ class Cfg:
         self.review3 = b("REVIEW3", self.stage3)              # 收盘复盘精简：当天建议 vs 实际 + 每条提醒一行（有利 / 持平 / 不利）
         self.brief_v2 = b("BRIEF_V2", True)                   # 第六批：09:55 简报显示层改版（🟢🔴⚪ 方向色 / 逐行对齐 / 关键位加粗）；只在 BRIEF3 开着时生效；0 = 第五批版面
         self.whale_dots = b("WHALE_DOTS", True)               # 第七批：巨额单提醒最前面加三个方向点（偏空 🔴🔴🔴 / 偏多 🟢🟢🟢）；只表示方向、不表示强度；0 = 原样式
+        self.mom_v2 = b("MOM_V2", True)                       # 第八批：【动量】块分点版（一条一行 + 🟢🔴 方向点 + 第一行写状态）；20 分钟那条规则改名"20分钟拉升/下杀"；只改显示、不改触发条件；0 = 原样式
+        self.maxpain = b("MAXPAIN", True)                     # 第八批：点位梯子加第 6 行 Max Pain（UW max-pain，今天到期那一行；每天取一次，UW 还没出今天的就先用最近一份、行尾写它的日期）；0 = 梯子还是 5 个点位
+        self.maxpain_retry_s = f("MAXPAIN_RETRY_SECONDS", 600)   # Max Pain 没取到 / 还不是今天的数据：隔多少秒再取一次
         self.review_band = f("REVIEW_BAND_PCT", 0.03)         # 复盘：+30 分钟方向收益在 ±这个值（%）以内算"持平"
         self.advice_band = f("ADVICE_BAND_PCT", 0.15)         # 复盘："09:55 建议"对不对的带宽（%），和简报概率底数的 ±0.15% 同一条线
 
@@ -472,6 +480,24 @@ def clip(text: str, n: int = 3900) -> str:
 
 def dir_label(d) -> str:
     return "▲偏多" if d == "up" else "▼偏空"
+
+
+def dot_dir(d) -> str:
+    """方向点（第八批，动量块用）：偏多 🟢、偏空 🔴、其它 ⚪。只表示方向、不表示强度。"""
+    return {"up": "🟢", "down": "🔴"}.get(d, "⚪")
+
+
+def maxpain_md(date_s) -> str:
+    """Max Pain 行名称后面的数据日期："2026-12-18" → "12/18"（读不到日期 → "旧数据"）。"""
+    t = str(date_s or "")
+    return f"{t[5:7]}/{t[8:10]}" if len(t) >= 10 and t[4] == "-" and t[7] == "-" else "旧数据"
+
+
+def dot_sign(x, eps: float = 0.005) -> str:
+    """涨跌点：数字 > 0 → 🟢，< 0 → 🔴，几乎没动 / 没有 → ⚪。只表示方向、不表示强度。"""
+    if x is None or isinstance(x, bool) or abs(x) < eps:
+        return "⚪"
+    return "🟢" if x > 0 else "🔴"
 
 
 def prev_weekdays(today: date, n: int = 5) -> list:
@@ -896,6 +922,42 @@ def parse_levels(raw):
     return out
 
 
+def parse_maxpain(raw):
+    """UW max-pain：{"data": [{"expiry", "max_pain", "next_upper_strike", "next_lower_strike", "open", "close"}, …], "date": 数据日期}。
+    → {"date": 数据日期 | None, "rows": {到期日: {"mp", "up", "lo"}}}（只留最近 12 个到期日；max_pain 不是正数的行丢掉）；一行都没有 → None。"""
+    rows = unwrap(raw)
+    if not isinstance(rows, list):
+        return None
+    out = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        exp = str(r.get("expiry") or "")[:10]
+        mp = num(r.get("max_pain"))
+        if len(exp) != 10 or mp is None or mp <= 0:
+            continue
+        out[exp] = {"mp": mp, "up": num(r.get("next_upper_strike")), "lo": num(r.get("next_lower_strike"))}
+    if not out:
+        return None
+    d = raw.get("date") if isinstance(raw, dict) else None
+    return {"date": str(d)[:10] if d else None, "rows": {k: out[k] for k in sorted(out)[:12]}}
+
+
+def maxpain_report(mp, today) -> str:
+    """probe 报告里的 Max Pain 一行：UW 这份数据的日期 + 今天到期那一行 + 最近几个到期日的 max pain。today = ET 日期字符串。"""
+    if not mp:
+        return "返回内容里没有可用的行"
+    rows = mp["rows"]
+    row = rows.get(today)
+    head = f"UW 数据日期 {mp.get('date') or '？'}"
+    if row:
+        ab = (f"（下一档 上 {row['up']:g}／下 {row['lo']:g}）" if row.get("up") is not None and row.get("lo") is not None else "")
+        head += f"｜今天到期 Max Pain {row['mp']:g}{ab}"
+    else:
+        head += "｜没有今天到期这一行"
+    return head + "｜最近到期：" + "、".join(f"{k[5:]} {rows[k]['mp']:g}" for k in sorted(rows)[:4])
+
+
 def parse_ticks(raw):
     d = unwrap(raw)
     if isinstance(d, dict):
@@ -1288,6 +1350,8 @@ def new_state(date_str: str) -> dict:
         "shadow_cum": {"days": []},          # 【跨日保留】每天的影子记录统计（最近 60 个交易日）
         # ---- 第四批·阶段 2 ----
         "b2": None,         # 当天 10:00 简报：{"day", "tried", "data": 取到的数据, "sent": 是否已发, "lean": {"d": up|down|range, "p": [多, 空, 震荡]}}
+        # ---- 第八批 ----
+        "maxpain": None,    # 当天的 Max Pain（UW max-pain 里"今天到期"那一行）：{"day", "mp", "up", "lo", "date": UW 数据日期, "fresh": 数据日期就是今天, "fetched", "tried"}；点位梯子第 6 行用
     }
 
 
@@ -4148,7 +4212,8 @@ class Engine:
                 mins = self.age_min(b["t"], now)
                 text = (f"破位延续：{b['label']}{'上破' if d == 'up' else '下破'}后继续{'上行' if d == 'up' else '下行'} "
                         f"{prog:.2f}%（突破位 {lvl:.2f}→现价 {P:.2f}，距确认 {mins:.0f}分钟）")
-                self.add_event(now, "continuation", d, text, P, prog=round(prog, 3))
+                self.add_event(now, "continuation", d, text, P, prog=round(prog, 3),
+                               level=round(lvl, 2), label=b["label"], mins=int(round(mins)))       # 后三项：第八批动量分点版用（旧事件没有 → 退回原文一行）
                 b["next"] = (prog // cfg.cont_step + 1) * cfg.cont_step
             keep.append(b)
         self.s["breaks"] = keep
@@ -4173,9 +4238,12 @@ class Engine:
         if d:
             if st != d:
                 mv, ref = (up, lo) if d == "up" else (dn, hi)
-                self.add_event(now, "impulse", d,
-                               f"快速{'拉升' if d == 'up' else '下杀'} {mv:+.2f}%（{cfg.impulse_min:.0f}分钟内 {ref:.2f}→{P:.2f}，阈值 ±{thr:.2f}%）", P,
-                               move=round(mv, 3))
+                if cfg.mom_v2:      # 第八批：这条是"20 分钟"规则，改名后不再和 5 分钟的"快速异动"（fastmove）同名
+                    text = f"{cfg.impulse_min:.0f}分钟{'拉升' if d == 'up' else '下杀'} {mv:+.2f}%（{ref:.2f}→{P:.2f}，阈值 ±{thr:.2f}%）"
+                else:
+                    text = f"快速{'拉升' if d == 'up' else '下杀'} {mv:+.2f}%（{cfg.impulse_min:.0f}分钟内 {ref:.2f}→{P:.2f}，阈值 ±{thr:.2f}%）"
+                self.add_event(now, "impulse", d, text, P,
+                               move=round(mv, 3), ref=round(ref, 2), thr=round(thr, 3), win=cfg.impulse_min)
                 s["impulse_state"] = d
         elif (st == "up" and up < thr * 0.5) or (st == "down" and dn > -thr * 0.5):
             s["impulse_state"] = None
@@ -4248,7 +4316,7 @@ class Engine:
             mins = self.age_min(pv["t"], now)
             text = (f"价格里程碑{'上行' if d == 'up' else '下行'} {move:+.2f}%（{pv['price']:.2f}→{P:.2f}，"
                     f"用时 {mins:.0f}分钟）")
-            self.add_event(now, "milestone", d, text, P, move=round(move, 3))
+            self.add_event(now, "milestone", d, text, P, move=round(move, 3), frm=round(pv["price"], 2), mins=int(round(mins)))
             s["pivot"] = {"price": P, "t": iso(now)}
 
     # ---------- 盘中口径：Flip 迁移 / 墙位同向移动（边沿触发） ----------
@@ -4757,7 +4825,7 @@ class Engine:
 
     # ================= v2 版面：标题 + 一句话结论 + 五点位梯子 + 结构 / 资金 / 动量 三块 =================
     def ladder_lines(self, P, px_label: str = "现价") -> list:
-        """五点位梯子（等宽块里一行一个，按价格从高到低）：Gamma Flip、Call Wall、现价、Put Wall、磁吸。
+        """点位梯子（等宽块里一行一个，按价格从高到低）：Gamma Flip、Call Wall、现价、Put Wall、磁吸，第八批起再加 Max Pain（UW，今天到期那一行；MAXPAIN=0 = 不加）。
         数字在前、名称在行尾（中文放行尾，数字列才不会错位）；离现价超过 FAR_PCT 的点位标"远"；缺哪个点位就不显示哪一行。
         px_label：价格行的名字（盘前简报里叫"盘前价"，其余都是"现价"）。"""
         v, s, cfg = self.view, self.s, self.cfg
@@ -4773,6 +4841,12 @@ class Engine:
             items.append((prim["put"], "Put Wall"))
         if prim.get("magnet") is not None:
             items.append((prim["magnet"], "磁吸"))
+        try:
+            mpr = self.maxpain_row()
+        except Exception:  # noqa: BLE001  参考位只是附加信息：出任何错都不能影响梯子和提醒
+            mpr = None
+        if mpr is not None:
+            items.append(mpr)
         rows = [(px, nm, False) for px, nm in items] + [(P, px_label, True)]
         rows.sort(key=lambda r: -r[0])                    # 稳定排序：和某个点位同价时，现价排在它后面
         out = []
@@ -4786,6 +4860,27 @@ class Engine:
                 dlt, pc = round(dlt, 2) + 0.0, round(pc, 1) + 0.0         # "+ 0.0" 把 -0.0 变成 0.0，避免显示 "-0.0%"
                 out.append(f"{px:7.2f} {dlt:+6.2f} {pc:+5.1f}%  {nm}" + (" 远" if far else ""))
         return out
+
+    def maxpain_row(self):
+        """点位梯子的 Max Pain 行（第八批）：返回 (行权价, 名称) 或 None。
+        只用"今天这一天"取到的记录（跨日的旧记录不用）；UW 还没出今天的数据、用的是最近一份时，名称后面写那份数据的日期（如"Max Pain 12/18"；周一用的是上周五的记录），让你知道这个数不是今天的记录算的。"""
+        mp = self.s.get("maxpain")
+        if not getattr(self.cfg, "maxpain", False) or not isinstance(mp, dict) or mp.get("mp") is None:
+            return None
+        if mp.get("day") != self.s.get("date"):
+            return None
+        return (float(mp["mp"]), "Max Pain" if mp.get("fresh") else f"Max Pain {maxpain_md(mp.get('date'))}")
+
+    def maxpain_note(self):
+        """面板"点位口径"那一行末尾的 Max Pain 说明；没开 / 还没取过 → None。"""
+        mp = self.s.get("maxpain")
+        if not getattr(self.cfg, "maxpain", False) or not isinstance(mp, dict) or mp.get("day") != self.s.get("date"):
+            return None
+        if mp.get("mp") is None:
+            return "Max Pain：UW 里没有今天到期的这一行，不显示" if mp.get("fresh") else "Max Pain 暂未取到（每10分钟再试）"
+        if mp.get("fresh"):
+            return "Max Pain=UW 今天到期（按未平仓量算，盘前定、盘中不变）"
+        return f"Max Pain {maxpain_md(mp.get('date'))}=UW 最近一份（数据日期 {mp.get('date') or '?'}；UW 还没出今天的，出了自动换）"
 
     def move_since(self, minutes, now, P):
         """最近 N 分钟的价格变化 (美元, 起点价)；价格样本不足（不到 N 分钟的一半）返回 None。"""
@@ -4916,7 +5011,146 @@ class Engine:
                     segs.append(("t", f"最新 {hm(parse_iso(it['t']))} {side} {(it.get('type') or '?').upper()} {st} {money(it['prem'])}"))
         return segs
 
-    def v2_mom_segs(self, now, P, d=None) -> list:
+    # ================= 【动量】块（第八批 MOM_V2：分点版；MOM_V2=0 = 原样式 v2_mom_segs_old）=================
+    def v2_mom_segs(self, now, P, d=None, panel=False) -> list:
+        """【动量】块。panel=True（实时面板）：把原来单独的"快速异动门槛"行和"追踪"行并进这个块。
+        新样式出任何错都退回原样式（self._mom_fb=True，面板据此保留原来的两处单独的行）——显示层不能影响提醒 / 面板。"""
+        self._mom_fb = False
+        if getattr(self.cfg, "mom_v2", False):
+            try:
+                return self.v2_mom_segs_new(now, P, d, panel)
+            except Exception as ex:  # noqa: BLE001
+                self._mom_fb = True
+                log(f"动量分点版出错，退回原样式：{type(ex).__name__}: {safe(str(ex))[:120]}")
+        return self.v2_mom_segs_old(now, P, d)
+
+    def mom_ev_name(self, e) -> str:
+        """动量事件的短名字（✓ 行的标题用）：快速下杀 / 快速拉升（5 分钟规则）、20分钟下杀 / 20分钟拉升（20 分钟规则）、破位延续。"""
+        k, d = e.get("kind"), e.get("dir")
+        if k == "fastmove":
+            return "快速拉升" if d == "up" else "快速下杀"
+        if k == "impulse":
+            return f"{(e.get('win') or self.cfg.impulse_min):.0f}分钟" + ("拉升" if d == "up" else "下杀")
+        if k == "continuation":
+            return "破位延续"
+        return KIND_NAME.get(k, str(k))
+
+    def mom_ev_lines(self, e, now) -> list:
+        """一条动量事件 → 分点行（每个 ("t", 文字) 一行）。第一行带方向点（涨 🟢 / 跌 🔴），其余是"•"；事件不是刚发生的（≥1 分钟）→ 第一行末尾标发生时间。
+        字段不全（升级前存下的老事件）→ 退回原文一行（带方向点）。"""
+        k, d, px = e.get("kind"), e.get("dir"), e.get("px")
+        up = d == "up"
+        tail = f"（{hm(parse_iso(e['t']))}）" if self.age_min(e["t"], now) >= 1.0 else ""
+        if k == "fastmove" and px is not None and all(e.get(x) is not None for x in ("move", "ref", "thr")):
+            L = [("t", f"{dot_sign(e['move'])} {self.cfg.fm_window_min:.0f}分钟 {e['move']:+.2f}：{e['ref']:.2f} → {px:.2f}{tail}"),
+                 ("t", f"• 已过门槛 ±{e['thr']:.2f}")]
+            n = e.get("n") or 1
+            if n >= 2 and e.get("first_t") and e.get("cum") is not None:
+                L.append(("t", f"• 第{n}次｜自 {hm(parse_iso(e['first_t']))} 累计 {e['cum']:+.2f}"))
+            if e.get("from_pre"):
+                lead = e.get("lead")
+                L.append(("t", f"• 承接 {hm(parse_iso(e['from_pre']))} 的预备" + (f"（领先 {lead:.1f} 分钟）" if isinstance(lead, (int, float)) else "")))
+            return L
+        if k == "impulse" and px is not None and all(e.get(x) is not None for x in ("move", "ref", "thr")):
+            win = e.get("win") or self.cfg.impulse_min
+            return [("t", f"{dot_sign(e['move'])} {win:.0f}分钟 {e['move']:+.2f}%：{e['ref']:.2f} → {px:.2f}{tail}"),
+                    ("t", f"• 已过门槛 ±{e['thr']:.2f}%")]
+        if k == "continuation" and px is not None and e.get("level") is not None and e.get("prog") is not None:
+            lvl, sg = e["level"], (1 if up else -1)
+            return [("t", f"{dot_dir(d)} {e.get('label') or '突破位'} {lvl:.2f} {'上破' if up else '下破'}后继续{'上行' if up else '下行'} {sg * e['prog']:+.2f}%{tail}"),
+                    ("t", f"• 突破位 {lvl:.2f} → {px:.2f}（已越过 {abs(px - lvl):.2f}）" + (f"｜确认后 {e['mins']:.0f} 分钟" if e.get("mins") is not None else "")),
+                    ("t", f"• 回到 {lvl:.2f} {'下方' if up else '上方'} = 突破失败")]
+        return [("t", f"{dot_dir(d)} {e['text']}")]
+
+    def mom_need_lines(self, d) -> list:
+        """带方向的提醒里"暂无同向动量"时：两条规则各自离门槛还差多少（数字按涨跌上色）。"""
+        cfg, v = self.cfg, self.view
+        up = d == "up"
+        need = "≥ +" if up else "≤ -"
+        out = []
+        fm = v.get("fm") if cfg.fastmove else None
+        if fm:
+            x = fm["up"] if up else fm["dn"]
+            out.append(("t", f"{dot_sign(x)} {cfg.fm_window_min:.0f}分钟 {x:+.2f}（需 {need}{fm['thr']:.2f}）"))
+        imp = v.get("impulse")
+        if imp:
+            x = imp["up"] if up else imp["dn"]
+            out.append(("t", f"{dot_sign(x)} {cfg.impulse_min:.0f}分钟 {x:+.2f}%（需 {need}{imp.get('thr', cfg.impulse_pct):.2f}%）"))
+        return out or [("t", "• 价格样本积累中")]
+
+    def mom_signal_text(self, e):
+        """面板"最近信号"里的一行（第八批）：动量类事件（快速异动 / 20 分钟异动 / 破位延续 / 里程碑）前面加方向点，里程碑改成短句。不是动量类 → None（保持原样）。"""
+        k = e.get("kind")
+        if k not in ("fastmove", "impulse", "continuation", "milestone"):
+            return None
+        t, dt = parse_iso(e["t"]), dot_dir(e.get("dir"))
+        if k == "milestone" and all(e.get(x) is not None for x in ("move", "frm", "px", "mins")):
+            return f"{dt} {hm(t)} 里程碑 {e['move']:+.2f}%｜{e['frm']:.2f}→{e['px']:.2f}｜{e['mins']}分钟"
+        first = e["text"].splitlines()[0]
+        return f"{dt} {hm(t)} {first if len(first) <= 70 else first[:69] + '…'}"
+
+    def v2_mom_segs_new(self, now, P, d=None, panel=False) -> list:
+        cfg, s, v = self.cfg, self.s, self.view
+        segs = []
+        if d in ("up", "down"):
+            # 带方向的提醒：动量成立 → "✓ 同向｜名称" + 分点；不成立 → "✗ 暂无同向" + 两条规则各还差多少
+            sym = "▲" if d == "up" else "▼"
+            mk = ("impulse", "continuation", "fastmove") if cfg.fastmove else ("impulse", "continuation")
+            evs = [e for e in s["events"] if e["dir"] == d and e["kind"] in mk and self.age_min(e["t"], now) <= cfg.conf_window_min]
+            if evs:
+                last, seen = [], set()
+                for e in reversed(evs):                              # 最近的在最上面；同一类只留最新一条（快速异动的"第N次｜累计"已经把前几次算进去了），最多两类
+                    if e["kind"] not in seen:
+                        seen.add(e["kind"])
+                        last.append(e)
+                    if len(last) >= 2:
+                        break
+                segs.append(("b", f"【动量】✓ {dot_dir(d)}{sym} 同向｜" + "＋".join(dict.fromkeys(self.mom_ev_name(e) for e in last))))
+                for e in last:
+                    segs.extend(self.mom_ev_lines(e, now))
+                return segs
+            segs.append(("b", f"【动量】✗ 暂无 {sym} 同向"))
+            segs.extend(self.mom_need_lines(d))
+            return segs
+        # 面板 / 不带方向的提醒：第一行写状态，下面是三个数字（近 10 分钟 / 近 20 分钟 / 较开盘）
+        vfm = v.get("fm") if cfg.fastmove else None
+        fm = s.get("fm")
+        live = bool(cfg.fastmove and fm and self.age_min(fm["last_t"], now) <= 30)
+        swing = None
+        if vfm:
+            swing = vfm["up"] if vfm["up"] >= -vfm["dn"] else vfm["dn"]        # 5 分钟窗口里走得更远的那一边（带符号）
+        if live:
+            segs.append(("b", f"【动量】{dot_dir(fm['dir'])} 快速异动中｜{'上行' if fm['dir'] == 'up' else '下行'}第{fm['n']}次"))
+        elif vfm and abs(swing) >= 0.5 * vfm["thr"]:
+            segs.append(("b", "【动量】⚠ 接近异动门槛"))                       # "一半"是显示用的经验取值，不参与任何触发
+        elif cfg.fastmove:
+            segs.append(("b", "【动量】平稳｜无快速异动"))
+        else:
+            segs.append(("b", "【动量】"))
+        n0 = len(segs)
+        for m in (10, 20):
+            r = self.move_since(m, now, P)
+            if r is not None:
+                segs.append(("t", f"{dot_sign(r[0])} 近{m}分钟 {r[0]:+.2f}（{r[0] / r[1] * 100:+.2f}%）"))
+        o = s["session"].get("open")
+        if o:
+            segs.append(("t", f"{dot_sign(P - o)} 较开盘 {P - o:+.2f}（{pct_change(P, o):+.2f}%）"))
+        if len(segs) == n0:
+            segs.append(("t", "• 价格样本积累中"))
+        if live:
+            cum = fm["last_px"] - fm["first_px"]
+            segs.append(("t", f"{dot_sign(cum)} 自 {hm(parse_iso(fm['first_t']))} 起累计 {cum:+.2f}（最近一次 {hm(parse_iso(fm['last_t']))}）"))
+        if panel:
+            if vfm:
+                segs.append(("t", f"• 异动门槛 {cfg.fm_window_min:.0f}分钟 ±{vfm['thr']:.2f}｜现 {swing:+.2f}"))
+            for b in s["breaks"][-2:]:
+                prog = abs(pct_change(P, b["level"]))
+                sg = 1 if b["d"] == "up" else -1
+                segs.append(("t", f"{dot_dir(b['d'])} 追踪 {b['label']}{'上破' if b['d'] == 'up' else '下破'}（{b['level']:.2f}，{hm(parse_iso(b['t']))}）：已延伸 {sg * prog:+.2f}%（下一档 {b['next']:.2f}%）"))
+        return segs
+
+    def v2_mom_segs_old(self, now, P, d=None) -> list:
+        """原样式（MOM_V2=0，或新样式出错时退回）。"""
         cfg, s = self.cfg, self.s
         segs = [("b", "【动量】")]
         parts = []
@@ -6130,6 +6364,12 @@ def render_panel_v2(eng: Engine, now):
             notes.append("按行权价数据暂不可用，暂用 UW 自带的 Call/Put Wall")
         elif not prim:
             notes.append("点位数据暂不可用")
+        try:
+            mpn = eng.maxpain_note()
+        except Exception:  # noqa: BLE001
+            mpn = None
+        if mpn:
+            notes.append(mpn)
         segs.append(("t", "｜".join(notes)))
         if live and live is not prim:
             segs.append(("t", f"盘中·{SRC_LABEL.get(cfg.live_src, cfg.live_src)}：Flip {fpx(live.get('flip'))}｜Call {fpx(live.get('call'))}｜Put {fpx(live.get('put'))}"))
@@ -6138,16 +6378,18 @@ def render_panel_v2(eng: Engine, now):
             segs.append(("t", f"日度净Gamma(OI)：{'偏正（压制波动倾向）' if g['net'] > 0 else '偏负（放大波动倾向）'}｜净占比 {g['ratio'] * 100:+.0f}%"))
         segs.extend(eng.v2_struct_segs(now, P, None))
         segs.extend(eng.v2_flow_segs(now, P, None, detail=True))
-        segs.extend(eng.v2_mom_segs(now, P, None))
+        segs.extend(eng.v2_mom_segs(now, P, None, panel=True))
+        merged = bool(cfg.mom_v2) and not getattr(eng, "_mom_fb", False)         # 第八批：新样式已把"快速异动门槛"和"追踪"并进【动量】块；MOM_V2=0 / 新样式出错 → 保留下面原来的两处单独的行
         fm = v.get("fm")
-        if fm:
+        if fm and not merged:
             segs.append(("t", f"快速异动门槛 ±{fm['thr']:.2f}：{cfg.fm_window_min:.0f}分钟自低点 {fm['up']:+.2f}｜自高点 {fm['dn']:+.2f}"))
         al = eng.act_line(now)
         if al:
             segs.append(("t", al))
-        for b in s["breaks"][-2:]:
-            prog = abs(pct_change(P, b["level"]))
-            segs.append(("t", f"追踪：{b['label']}{'上破' if b['d'] == 'up' else '下破'}（{b['level']:.2f}，{hm(parse_iso(b['t']))}）后已延伸 {prog:.2f}%（下一档 {b['next']:.2f}%）"))
+        if not merged:
+            for b in s["breaks"][-2:]:
+                prog = abs(pct_change(P, b["level"]))
+                segs.append(("t", f"追踪：{b['label']}{'上破' if b['d'] == 'up' else '下破'}（{b['level']:.2f}，{hm(parse_iso(b['t']))}）后已延伸 {prog:.2f}%（下一档 {b['next']:.2f}%）"))
     segs.append(("b", "【共振】"))
     for d in ("up", "down"):
         so, st, mom, flow = eng.categories(now, d)
@@ -6168,8 +6410,16 @@ def render_panel_v2(eng: Engine, now):
     if evs:
         segs.append(("b", "【最近信号】"))
         for e in reversed(evs):
-            first = e["text"].splitlines()[0]
-            segs.append(("t", f"{hm(parse_iso(e['t']))} {first if len(first) <= 70 else first[:69] + '…'}"))
+            line = None
+            if cfg.mom_v2:                                   # 第八批：动量类的行前面加方向点（里程碑改成短句）；其它类型保持原样
+                try:
+                    line = eng.mom_signal_text(e)
+                except Exception:  # noqa: BLE001
+                    line = None
+            if line is None:
+                first = e["text"].splitlines()[0]
+                line = f"{hm(parse_iso(e['t']))} {first if len(first) <= 70 else first[:69] + '…'}"
+            segs.append(("t", line))
     dt_line = eng.data_times_line(now)
     if dt_line:
         segs.append(("t", dt_line))
@@ -6392,6 +6642,46 @@ class Fetcher:
             if r.status in (401, 402, 403, 404, 422):
                 rec["perm"] = True
 
+    def ensure_maxpain(self, now):
+        """Max Pain（第八批）：UW /api/stock/{sym}/max-pain → eng.s["maxpain"]（点位梯子第 6 行用）。
+        取"今天到期"那一行。UW 的 Max Pain 按天出一份、基于未平仓量，盘中不变——所以每天取一次就够：
+        · 默认请求（最近一个交易日的记录）的数据日期就是今天 → 用它，当天不再取；
+        · 数据日期还是上一个交易日（UW 今天的还没出）→ 再明确要一次 date=今天；还是没有 → 先用上一份里"今天到期"那一行，梯子上行尾写那份数据的日期（如"Max Pain 12/18"），每 MAXPAIN_RETRY_SECONDS（默认 10 分钟）再试，出了就换成今天的；
+        · 读不到 / 没有"今天到期"这一行 → 梯子不显示这一行；403/404/422 这类权限 / 接口错误当天不再试（面板"不可用接口"里会写）。
+        读不到不影响任何其它功能（和 ensure_calendar 一样每个周期最多多一次请求，且只在没取到时才重试）。"""
+        cfg, s = self.cfg, self.eng.s
+        today = now.astimezone(ET).date().isoformat()
+        if not cfg.maxpain or cfg.force_run or s.get("date") != today or "maxpain" in self.disabled:
+            return
+        cur = s.get("maxpain")
+        if cur and cur.get("day") != today:
+            cur = None
+        if cur and cur.get("fresh"):
+            return
+        tried = parse_iso(cur.get("tried")) if cur else None
+        if tried and (now - tried).total_seconds() < cfg.maxpain_retry_s:
+            return
+        rec = dict(cur) if cur else {"day": today, "mp": None, "up": None, "lo": None, "date": None, "fresh": False, "fetched": None}
+        rec["tried"] = iso(now)
+        s["maxpain"] = rec                                            # 先记下"试过了"：后面万一出异常，也是隔一段时间才再试，不会每个周期都去请求
+        path = f"/api/stock/{cfg.symbol}/max-pain"
+        got = self.fetch("maxpain", path, None, parse_maxpain, now, retries=1)
+        if got is None:
+            return
+        if got.get("date") not in (None, today):                      # UW 默认给的是上一个交易日的记录：再明确要一次今天的（用 uw.get：这次要是报错，不能把整个接口当天停用）
+            r = self.uw.get(path, {"date": today}, retries=0)
+            alt = parse_maxpain(r.data) if r.ok else None
+            if alt and alt.get("date") in (None, today):
+                got = alt
+        row = (got.get("rows") or {}).get(today)
+        fresh = got.get("date") in (None, today)
+        if row is None:
+            if fresh:                                                 # 今天的记录有了、但里面没有"今天到期"：今天不显示这一行，也不用再取
+                rec.update({"mp": None, "up": None, "lo": None, "date": got.get("date") or today, "fresh": True, "fetched": iso(now)})
+            return
+        rec.update({"mp": row["mp"], "up": row.get("up"), "lo": row.get("lo"), "date": got.get("date") or today, "fresh": fresh, "fetched": iso(now)})
+        log(f"Max Pain：{row['mp']:g}（UW 数据日期 {rec['date']}，{'今天的' if fresh else '上一份，今天的还没出'}）")
+
     def ensure_ranges(self, now):
         """补齐"前几个交易日的振幅"（存进 eng.s["rng"]，跨日保留），再更新今日活跃度。
         RANGE_OFFICIAL 打开（默认）：先用一次调用取 UW 日线（官方常规时段的最高 / 最低 / 收盘，半日市也对），日线里有的日子以日线为准（记 ofc=True，
@@ -6495,7 +6785,7 @@ class Fetcher:
             "｜".join(f"{k}={str(v)[:40]}" for k, v in (rec["data"].get("diag") or {}).items() if v != "ok"))
 
     def ensure_daily(self, now):
-        for fn in (self.ensure_calendar, self.ensure_ranges, self.ensure_brief2):
+        for fn in (self.ensure_calendar, self.ensure_maxpain, self.ensure_ranges, self.ensure_brief2):
             try:
                 fn(now)
             except Exception as e:  # noqa: BLE001  这两项只是锦上添花，任何异常都不能影响主流程
@@ -6622,6 +6912,8 @@ class Fetcher:
             elif k == "x0":
                 sc = "0DTE" if cfg.whale_max_dte <= 0 else f"0–{cfg.whale_max_dte}交易日到期"
                 snap["notices"]["cap_x0"] = f"{sc}当日买卖汇总（flow-per-expiry）读不到（{v}），资金块改用“{sc}大单当日累计”的过渡口径；其余功能不受影响。"
+            elif k == "maxpain":
+                pass                                       # Max Pain 只是参考位：读不到就不显示这一行，面板"不可用接口"里会写；不单独推送一条提示（免得为一个参考位打扰你）
             else:
                 snap["notices"][f"cap_{k}"] = f"接口 {k} 不可用（{v}），相关信号已停用；其余功能不受影响。"
         self.ensure_daily(now)                             # 放在最后：不拖慢本周期的价格 / 点位
@@ -7138,6 +7430,16 @@ def run_probe_extras(cfg: Cfg, uw: UW, price, now_u, uw_levels=None) -> list:
         except Exception as e:  # noqa: BLE001
             out.append(f"⚠ {name} 解析异常 {type(e).__name__}")
     out.insert(0, f"🧩 扩展接口检查（按行权价 gamma 用于计算墙位，其余为后续功能做准备）｜{ok}/{len(specs)} 项可用")
+    if getattr(cfg, "maxpain", False):                      # 第八批：Max Pain 单独一行（不计入上面的"x/5 项可用"）；看"UW 数据日期"就知道盘前 / 开盘时 UW 有没有出今天的
+        try:
+            r = uw.get(f"/api/stock/{sym}/max-pain", None, retries=1)
+            log(f"probe(扩展) Max Pain: HTTP {r.status} {r.ms}ms")
+            if not r.ok:
+                out.append(f"❌ Max Pain｜HTTP {r.status}｜{(r.err or '')[:120]}")
+            else:
+                out.append("✅ Max Pain｜" + maxpain_report(parse_maxpain(r.data), now_u.astimezone(ET).date().isoformat()))
+        except Exception as e:  # noqa: BLE001
+            out.append(f"⚠ Max Pain 解析异常 {type(e).__name__}")
     return out
 
 
@@ -7938,6 +8240,9 @@ def sample_messages(cfg: Cfg, now) -> list:
             f = 0.0 if mins >= flat_min else (flat_min - mins) / flat_min
             ph.append([(now - timedelta(minutes=mins)).timestamp(), round(start_px + (P - start_px) * f, 3)])
         e.s["px_hist"] = ph
+        if cfg.maxpain:                                       # 第八批：样张里点位梯子带第 6 行 Max Pain（示意值 723.00，夹在 磁吸 722 和 Call Wall 725 之间）
+            e.s["maxpain"] = {"day": today, "mp": 723.0, "up": 725.0, "lo": 720.0, "date": today, "fresh": True,
+                              "fetched": iso(now - timedelta(minutes=30)), "tried": iso(now - timedelta(minutes=30))}
         for mins, kind, d, text, px, extra in sorted(events, key=lambda x: -x[0]):      # 按时间先后写入
             e.add_event(t_ago(mins), kind, d, text, px, **extra)
         return e
@@ -7954,6 +8259,9 @@ def sample_messages(cfg: Cfg, now) -> list:
     if cfg.brief2:                                          # 简报关着时真实提醒里没有"简报倾向"，样张也不写；倾向数字和下面的 10:00 简报样张一致（震荡最高）
         base.s["b2"] = {"day": today, "tried": iso(now), "sent": True, "data": None, "lean": {"d": "range", "p": [29, 29, 42], "at": cfg.brief2_at}}
     base.s["fm"] = {"dir": "down", "n": 2, "first_t": iso(t_ago(8)), "first_px": 720.4, "last_px": 717.4, "last_t": iso(t_ago(3)), "thr": 2.0}
+    if cfg.mom_v2:                                          # 实时面板样张里的"异动门槛""追踪"两行（新样式并进【动量】块）；MOM_V2=0 时不加，样张和以前逐字相同
+        base.view["fm"] = {"up": 0.4, "dn": -0.6, "thr": 2.0, "run": base.s["fm"]}
+        base.s["breaks"] = [{"d": "down", "level": 718.5, "label": "Flip区", "t": iso(t_ago(7)), "next": 0.30}]
     base.s["run"] = {"dir": "down", "start": iso(t_ago(9)), "start_price": 719.5, "last_push": iso(t_ago(9)), "last_price": 719.5, "tier": 2,
                      "pushes": 1, "extreme": 716.7, "anchored": True, "level": 718.2, "lvl_name": "Flip区", "origin": 721.2, "swing": 719.6,
                      "zz": {"ext": 716.8, "ret": 716.8}}
@@ -7976,6 +8284,28 @@ def sample_messages(cfg: Cfg, now) -> list:
         finally:
             base.s["fm"] = saved
     add("快速异动·第3次", fastmove_3rd)
+
+    if cfg.mom_v2:                                          # 第八批：【动量】块各种情形的样张（只看这一块的写法；点位梯子带 Max Pain 行）
+        def mom_sample(title, verdict, P2, d, events=(), flat_min=14.0, start_px=719.0, fm=None, imp=None):
+            e = engine(P2, events=events, flat_min=flat_min, start_px=start_px)
+            if fm:
+                e.view["fm"] = fm
+            if imp:
+                e.view["impulse"] = imp
+            return e.v2_build(now, P2, title, verdict, d=d, blocks=("mom",))
+        add("动量块·5分钟快速异动成立（✓）", lambda: mom_sample(
+            "🧪 动量块样张 ①：快速下杀成立（带方向的提醒里这样写）", "✓ 同向｜快速下杀", 717.40, "down", events=(fm_ev,)))
+        add("动量块·破位延续成立（✓）", lambda: mom_sample(
+            "🧪 动量块样张 ②：破位延续成立", "✓ 同向｜破位延续", 715.55, "down", start_px=718.0,
+            events=((2, "continuation", "down", "破位延续：Flip区下破后继续下行 0.41%（突破位 718.50→现价 715.55，距确认 14分钟）", 715.55,
+                     {"prog": 0.41, "level": 718.5, "label": "Flip区", "mins": 14}),)))
+        add("动量块·20分钟拉升/下杀成立（✓）", lambda: mom_sample(
+            "🧪 动量块样张 ③：20 分钟下杀成立（和 5 分钟的“快速异动”分开）", "✓ 同向｜20分钟下杀", 715.80, "down", start_px=718.1, flat_min=20.0,
+            events=((1, "impulse", "down", "20分钟下杀 -0.32%（718.10→715.80，阈值 ±0.30%）", 715.80,
+                     {"move": -0.32, "ref": 718.10, "thr": 0.30, "win": 20}),)))
+        add("动量块·暂无同向动量（✗）", lambda: mom_sample(
+            "🧪 动量块样张 ④：暂无同向动量（写还差多少）", "✗ 暂无 ▲ 同向", 719.60, "up", start_px=719.0, flat_min=3.0,
+            fm={"up": 0.60, "dn": -0.40, "thr": 2.0, "run": None}, imp={"up": 0.05, "dn": -0.12, "thr": 0.30}))
 
     # ---- 第三批（预警层）样张：盘前简报 / 倒计时（响铃）/ 预备（静音）/ 承接预备的快速异动 ----
     day_d = now.astimezone(ET).date()
@@ -8108,8 +8438,10 @@ def run_tgtest(cfg: Cfg, tg: Telegram, sleep=time.sleep, now_fn=now_et) -> None:
     tg.send("🔕 这是一条静音消息（应当没有提示音）", silent=True)
     if cfg.fmt_v2:
         samples = sample_messages(cfg, now_fn())
+        n_lv = "六个价位（含 Max Pain）" if cfg.maxpain else "五个价位"
+        mom_note = "（动量块是新的分点写法，🟢🔴 表示涨跌方向）" if cfg.mom_v2 else ""
         tg.send(f"📐 接下来 {len(samples)} 条是「新版面」样张：数字是示意的、不是真实信号，全部静音。"
-                f"请看：①五个价位是否一行一个、数字列对齐；②第 1 行标题、第 2 行一句话结论；③结构 / 资金 / 动量三块。"
+                f"请看：①{n_lv}是否一行一个、数字列对齐；②第 1 行标题、第 2 行一句话结论；③结构 / 资金 / 动量三块{mom_note}。"
                 f"最后还有 1 条“排版退回”测试。", silent=True)
         for name, text in samples:
             sleep(1.2)
